@@ -1,0 +1,21 @@
+# P1 試験用エージェント。
+# 外側の bash は Box の Shell（エージェント PATH 先頭の box/bin/bash）へ処理を渡すだけで、
+# 試験スクリプトは Claude Code の Bash ツールと同じ経路（Box の Shell と policy 判定）で動く。
+# スクリプトは Box から書けない /opt/p1 に置く（プロジェクト内に置くと Box が起動を拒否する）。
+[pack]
+name = "p1-probe"
+version = 1
+kind = "agent"
+extend = ["@box/base"]
+
+[run]
+command = ["${{ inputs.probe.bash }}", "-c", "exec bash \"$0\"", "/opt/p1/probe.sh"]
+
+[inputs.probe.bash]
+description = "Outer bash that hands over to the box Shell."
+type = "program"
+program = "bash"
+search = [{ env = "PATH" }]
+
+[filesystem]
+read_file = ["/opt/p1/probe.sh"]

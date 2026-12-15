@@ -1,0 +1,107 @@
+# Agent Security Toolkit - Sensitive Path Protection Rules
+# 機密ファイル・ディレクトリへのアクセスを制御するルール定義
+
+# 機密パスのパターン定義
+sensitivePaths:
+  # 環境変数・シークレットファイル
+  - pattern: "\\.env$"
+    description: "環境変数ファイル (.env)"
+    severity: "critical"
+    matchType: "regex"
+  - pattern: "\\.env\\."
+    description: "環境変数ファイル (.env.*)"
+    severity: "critical"
+    matchType: "regex"
+
+  # SSH 鍵・設定
+  - pattern: "~/.ssh/"
+    description: "SSH設定ディレクトリ"
+    severity: "critical"
+    matchType: "prefix"
+
+  # AWS 認証情報
+  - pattern: "~/.aws/"
+    description: "AWS認証情報"
+    severity: "critical"
+    matchType: "prefix"
+
+  # GitHub CLI 認証
+  - pattern: "~/.config/gh/"
+    description: "GitHub CLI認証"
+    severity: "high"
+    matchType: "prefix"
+
+  # Kubernetes 設定
+  - pattern: "~/.kube/"
+    description: "Kubernetes設定"
+    severity: "high"
+    matchType: "prefix"
+
+  # GPG 鍵
+  - pattern: "~/.gnupg/"
+    description: "GPG鍵"
+    severity: "high"
+    matchType: "prefix"
+
+  # 秘密鍵・証明書ファイル
+  - pattern: "\\.pem$"
+    description: "PEM証明書/秘密鍵"
+    severity: "critical"
+    matchType: "regex"
+  - pattern: "\\.key$"
+    description: "秘密鍵ファイル"
+    severity: "critical"
+    matchType: "regex"
+  - pattern: "\\.p12$"
+    description: "PKCS#12証明書"
+    severity: "critical"
+    matchType: "regex"
+
+  # 認証情報ファイル
+  - pattern: "credentials\\.json$"
+    description: "認証情報JSON"
+    severity: "critical"
+    matchType: "regex"
+  - pattern: "\\.npmrc$"
+    description: "npm認証設定"
+    severity: "high"
+    matchType: "regex"
+
+  # Docker 認証
+  - pattern: "~/.docker/config.json"
+    description: "Docker認証設定"
+    severity: "high"
+    matchType: "exact"
+
+# Bash コマンドスキャン用の追加パターン
+# file_path ベースのチェックに加え、Bash コマンド文字列内のパス参照も検出
+bashPathPatterns:
+  - pattern: "\\.ssh[/\\\\]"
+    description: "SSH設定への参照"
+  - pattern: "\\.aws[/\\\\]"
+    description: "AWS設定への参照"
+  - pattern: "\\.config[/\\\\]gh[/\\\\]"
+    description: "GitHub CLI設定への参照"
+  - pattern: "\\.kube[/\\\\]"
+    description: "Kubernetes設定への参照"
+  - pattern: "\\.gnupg[/\\\\]"
+    description: "GPG鍵への参照"
+  - pattern: "\\.env\\b"
+    description: ".envファイルへの参照"
+  - pattern: "credentials\\.json"
+    description: "認証情報ファイルへの参照"
+  - pattern: "\\.pem\\b"
+    description: "PEMファイルへの参照"
+  - pattern: "\\.key\\b"
+    description: "秘密鍵への参照"
+  - pattern: "\\.npmrc\\b"
+    description: "npm認証設定への参照"
+
+# 設定
+settings:
+  # 機密パス保護の有効/無効
+  enabled: true
+  # file ツール (Read/Edit/Write) に対する動作: "deny" = ブロック, "warn" = 警告のみ
+  fileToolAction: "deny"
+  # Bash コマンドに対する動作: "deny" = ブロック, "warn" = 警告のみ
+  bashAction: "deny"

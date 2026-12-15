@@ -1,0 +1,8 @@
+{
+  "claudeCode.claudeProcessWrapper": "/opt/box-claude/bin/claude-ide-wrapper",
+  "terminal.integrated.defaultProfile.linux": "bash",
+  "telemetry.telemetryLevel": "off",
+  "update.mode": "none",
+  "extensions.autoUpdate": false,
+  "claudeCode.disableLoginPrompt": true
+}

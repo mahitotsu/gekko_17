@@ -1,0 +1,38 @@
+# P0 workspace: Strands Box + Claude Code（code-server は P3 で追加する）
+FROM node:24-bookworm-slim
+
+ARG BOX_VERSION=0.4.1
+ARG CLAUDE_CODE_VERSION=2.1.345
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git python3 procps less \
+ && rm -rf /var/lib/apt/lists/*
+
+# Claude Code（版を固定）
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+
+# 作業ユーザー（sudo は入れない）。node イメージの uid 1000 ユーザー "node" を dev に改名して使う
+RUN usermod -l dev -d /home/dev -m node && groupmod -n dev node
+
+USER dev
+WORKDIR /home/dev
+ENV PATH=/home/dev/.local/bin:$PATH
+
+# Box（レビュー済みのインストーラー。版を固定し、rc ファイルは変更しない。チェックサムはインストーラーが検証する）
+COPY --chown=dev:dev box-install.sh /tmp/box-install.sh
+RUN BOX_VERSION=${BOX_VERSION} BOX_NO_MODIFY_PATH=1 sh /tmp/box-install.sh \
+ && rm /tmp/box-install.sh \
+ && box telemetry off
+
+# 初回 onboarding を完了済みにする。
+# @box/claude は ~/.claude.json の hasCompletedOnboarding を Box 内へ取り込む（import-app-state）。
+# 未完了だと onboarding 中の接続確認が platform.claude.com へ向かい、Box の default-deny で起動が止まる。
+# フォルダ信頼（hasTrustDialogAccepted）はセキュリティ判断なので設定せず、利用者の操作に残す。
+RUN printf '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"%s"}\n' "${CLAUDE_CODE_VERSION}" > /home/dev/.claude.json \
+ && chmod 600 /home/dev/.claude.json
+
+# Claude Code 用プロファイル（claude.ai サブスクリプション、scoped ポリシー）
+RUN box profile create claude-sub --with claude,claude-subscription --option claude.host=anthropic --policy scoped
+
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

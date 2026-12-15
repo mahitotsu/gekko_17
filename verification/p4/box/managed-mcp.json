@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "sample": { "type": "http", "url": "http://localhost:9100/sample/mcp" }
+  }
+}

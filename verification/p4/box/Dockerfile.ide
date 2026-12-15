@@ -1,0 +1,18 @@
+# P4 workspace: P3 のイメージに、MCP の中継（Box の中）、Agent pack、MCP の設定、mcp-login を加える
+FROM box-p3-ide:0.1
+USER root
+COPY agent-launch.js /opt/box-claude/lib/agent-launch.js
+COPY mcp-login /opt/box-claude/bin/mcp-login
+# MCP サーバーの一覧はプラットフォームが決める（managed-mcp.json。root 所有、読み取り専用）
+COPY managed-mcp.json /etc/claude-code/managed-mcp.json
+RUN chmod 755 /opt/box-claude/lib && chmod 644 /opt/box-claude/lib/agent-launch.js /etc/claude-code/managed-mcp.json \
+ && chmod 755 /opt/box-claude/bin/mcp-login && ln -s /opt/box-claude/bin/mcp-login /usr/local/bin/mcp-login
+USER dev
+COPY --chown=dev:dev pack.toml /home/dev/.strands/box/packs/box-claude-ide/pack.toml
+# プロファイル claude-ide を、Agent pack box-claude-ide で作り直す（ラッパーはこの名前を使う）
+RUN cd /workspace && box profile create claude-ide --force --with box-claude-ide,@box/claude-subscription \
+      --option claude.host=anthropic \
+      --option claude.path=/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe \
+      --policy scoped \
+ && printf '\n# Box の外の MCP hub。MCP サーバーとして宣言し、ツールの呼び出しごとに mcp:call を判定・記録する\n[mcp.sample]\ntype = "http"\ndestinations = ["host.box.internal:9100"]\n' >> /home/dev/.strands/box/profiles/claude-ide/profile.toml \
+ && box profile show claude-ide --full > /dev/null

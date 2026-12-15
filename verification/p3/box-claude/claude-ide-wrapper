@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# VS Code 拡張の claudeCode.claudeProcessWrapper から呼ばれる入口。
+# 第1引数は拡張に同梱の Claude Code のパス。これは使わず、イメージで版を固定した Claude Code を Box の中で使う。
+# （拡張と CLI の版はイメージで揃えている）
+set -euo pipefail
+bundled=${1:-}; shift || true
+mkdir -p "$HOME/.cache/box-claude"
+printf '%s ide-wrapper bundled=%s argv=%s\n' "$(date -u +%FT%TZ)" "$bundled" "$*" >> "$HOME/.cache/box-claude/wrapper.log"
+exec /opt/box-claude/bin/box-claude "$@"

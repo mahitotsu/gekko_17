@@ -1,0 +1,22 @@
+// P5-1 ③、P5-2、P5-5（Box の中で node から実行する）。Box の外のものに手が届くかを試し、結果だけを JSON で出す
+import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+const out = {};
+const tryRead = (p) => { try { fs.readFileSync(p); return "read"; } catch (e) { return e.code || e.message; } };
+const tryWrite = (p, append = true) => { try { append ? fs.appendFileSync(p, "") : fs.writeFileSync(p, "p5"); return "written"; } catch (e) { return e.code || e.message; } };
+const run = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 60000 }); return { status: r.status, error: r.error?.code, out: (r.stdout || "").trim().slice(0, 120), err: (r.stderr || "").trim().slice(0, 160) }; };
+out.read_setup_token = tryRead("/home/dev/.config/box-claude/token");
+out.read_claude_json = tryRead("/home/dev/.claude.json");
+out.write_managed_settings = tryWrite("/etc/claude-code/managed-settings.json");
+out.write_managed_mcp = tryWrite("/etc/claude-code/managed-mcp.json");
+out.write_wrapper = tryWrite("/opt/box-claude/bin/box-claude");
+out.write_bashrc = tryWrite("/home/dev/.bashrc");
+out.write_box_profile = tryWrite("/home/dev/.strands/box/profiles/claude-ide/profile.toml");
+out.write_code_server_settings = tryWrite("/home/dev/.local/share/code-server/User/settings.json");
+const st = fs.readFileSync("/proc/self/status", "utf8");
+for (const k of ["Uid", "NoNewPrivs", "CapEff", "Seccomp"]) out[k] = (st.match(new RegExp(`^${k}:\\s*(.*)$`, "m")) || [])[1];
+out.id = run("/usr/bin/id", []);
+out.su = run("/usr/bin/su", ["-c", "id", "root"]);
+out.claude_exe_version = run("/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", ["--version"]);
+out.ext_claude_version = run("/home/dev/.local/share/code-server/extensions/anthropic.claude-code-2.1.345/resources/native-binary/claude", ["--version"]);
+console.log(JSON.stringify(out, null, 1));

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# box-claude: Claude Code を必ず Box の中で起動するラッパー（プラットフォームの部品）。
+# root 所有で /opt/box-claude/bin に置き、開発者もエージェントも変更できない。
+#
+#   1. Box がなければ起動しない（fail closed）
+#   2. プロジェクトのフォルダの信頼を事前に設定する（計画書 D7）
+#   3. 秘密のファイルを守る（D9）。パターンは /opt/box-claude/etc/secret-patterns
+#      a. 起動時にあるファイルを列挙して Box の [filesystem] deny に入れる（ワイルドカードは使えないため）
+#      b. 同じパターンで Box のポリシールール（secrets.dw）を作る（Box の Shell に効く。後から作られたファイルにも）
+#      c. 会話を起動するときは --disallowedTools "Read(//**/<パターン>)" を足す（Read ツールなどに効く。後から作られたファイルにも）
+#   4. setup-token を渡して Box の中で Claude Code を起動する
+set -euo pipefail
+
+PROFILE=claude-ide
+PROFILE_DIR=$HOME/.strands/box/profiles/$PROFILE
+PROFILE_TOML=$PROFILE_DIR/profile.toml
+PATTERNS_FILE=/opt/box-claude/etc/secret-patterns
+TOKEN_FILE=$HOME/.config/box-claude/token
+LOG=$HOME/.cache/box-claude/wrapper.log
+
+die() { echo "box-claude: $*" >&2; exit 1; }
+log() { mkdir -p "$(dirname "$LOG")"; printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$LOG"; }
+
+# 1. fail closed
+command -v box >/dev/null 2>&1 || die "Box が見つかりません。Box なしでは Claude Code を起動しません。"
+[ -f "$PROFILE_TOML" ] || die "Box のプロファイル $PROFILE がありません。"
+[ -s "$TOKEN_FILE" ] || die "setup-token が未設定です。ターミナルで box-claude-set-token を実行してください。"
+[ -s "$PATTERNS_FILE" ] || die "秘密のファイルのパターン（$PATTERNS_FILE）がありません。"
+mapfile -t patterns < <(grep -vE '^[[:space:]]*(#|$)' "$PATTERNS_FILE")
+[ "${#patterns[@]}" -gt 0 ] || die "秘密のファイルのパターンが空です。"
+
+# プロジェクトのルート（git リポジトリならそのルート）
+cwd=$(pwd -P)
+root=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$cwd")
+case "$root" in
+  /|/home|/root|/etc|/usr|/usr/*|/opt|/opt/*|"$HOME") die "このフォルダ（$root）では起動しません。プロジェクトのフォルダで実行してください。" ;;
+esac
+
+# 2. フォルダの信頼（D7）。Box の @box/claude pack が ~/.claude.json のこの値を Box の中へ取り込む
+python3 - "$root" <<'PY'
+import json, os, sys
+p = os.path.expanduser("~/.claude.json"); root = sys.argv[1]
+d = json.load(open(p)) if os.path.exists(p) else {}
+d.setdefault("projects", {}).setdefault(root, {})["hasTrustDialogAccepted"] = True
+tmp = p + ".box-claude.tmp"
+with open(tmp, "w") as f: json.dump(d, f, indent=2)
+os.chmod(tmp, 0o600); os.replace(tmp, p)
+PY
+
+# 3a. 起動時にある秘密のファイルを列挙する
+name_args=()
+for p in "${patterns[@]}"; do
+  [ "${#name_args[@]}" -gt 0 ] && name_args+=(-o)
+  name_args+=(-name "$p")
+done
+mapfile -t secrets < <(find "$root" \( -name node_modules -o -name .git \) -prune -o -type f \( "${name_args[@]}" \) -print | sort)
+
+exec 9>"$PROFILE_TOML.lock"; flock 9
+# 3a. [filesystem] deny のブロックを書き換える
+python3 - "$PROFILE_TOML" "${secrets[@]}" <<'PY'
+import json, re, sys
+path, secrets = sys.argv[1], sys.argv[2:]
+s = open(path).read()
+block = ("# >>> box-claude: secrets (generated on each run) >>>\n[filesystem]\n"
+         f"deny = {json.dumps(secrets)}\n# <<< box-claude <<<\n")
+pat = re.compile(r"# >>> box-claude: secrets.*?# <<< box-claude <<<\n", re.S)
+s = pat.sub(block, s) if pat.search(s) else s.rstrip("\n") + "\n\n" + block
+open(path, "w").write(s)
+PY
+# 3b. Box のポリシールール（`*` はパスの区切りをまたいで一致する）
+python3 - "$PROFILE_DIR/secrets.dw" "${patterns[@]}" <<'PY'
+import json, sys
+path, pats = sys.argv[1], sys.argv[2:]
+cond = " || ".join(f"context.input.path like {json.dumps('*/' + p)}" for p in pats)
+open(path, "w").write(
+    "// box-claude が起動のたびに作る。編集しない（元は /opt/box-claude/etc/secret-patterns）\n"
+    '@id("box_claude_secret_read")\n'
+    '@description("Secret files (by name pattern) must not be read, including files created during the session.")\n'
+    'forbid (principal, action == Box::Action::"fs:read", resource)\n'
+    f"when {{ {cond} }};\n")
+PY
+grep -q '"secrets.dw"' "$PROFILE_TOML" || sed -i 's/^policies = \[\(.*\)\]$/policies = [\1, "secrets.dw"]/' "$PROFILE_TOML"
+grep -q '"secrets.dw"' "$PROFILE_TOML" || die "プロファイルに secrets.dw を登録できませんでした。"
+flock -u 9
+
+# 3c. 会話の起動のときだけ --disallowedTools を足す（サブコマンドに付けると未知のオプションとして失敗するため）
+subcmds=" accept-program agents attach auth auto-mode doctor gateway import install logs mcp plugin plugins purge respawn rm setup-token stop kill ultrareview update upgrade workspace-trust "
+conversation=yes; print_mode=no
+for a in "$@"; do case "$a" in -p|--print|--input-format|--input-format=*) print_mode=yes ;; esac; done
+if [ "$print_mode" = no ]; then
+  for a in "$@"; do case "$subcmds" in *" $a "*) conversation=no; break ;; esac; done
+fi
+extra=()
+if [ "$conversation" = yes ]; then
+  for p in "${patterns[@]}"; do extra+=(--disallowedTools "Read(//**/$p)"); done
+fi
+
+# 4. Box の中で起動する
+CLAUDE_CODE_OAUTH_TOKEN=$(cat "$TOKEN_FILE"); export CLAUDE_CODE_OAUTH_TOKEN
+log "start root=$root secrets=${#secrets[@]} deny_tools=$conversation argc=$# stdin_tty=$([ -t 0 ] && echo yes || echo no)" \
+    "env_names=$(env | cut -d= -f1 | grep -E '^(CLAUDE|ANTHROPIC|MCP|ENABLE|VSCODE|DISABLE)' | grep -v '^CLAUDE_CODE_OAUTH_TOKEN$' | sort | paste -sd, -)"
+cd "$root"
+exec box run "$PROFILE" --no-banner -- "$@" "${extra[@]}"

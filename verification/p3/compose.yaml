@@ -1,0 +1,20 @@
+# P3: Web 版 IDE（code-server）と、Box の外での起動の抑止
+# IDE の入口の認証（OIDC）は P4 で加える。P3 ではホストの 127.0.0.1 にだけ公開する。
+services:
+  ide:
+    build:
+      context: .
+      dockerfile: Dockerfile.ide
+    image: box-p3-ide:0.1
+    container_name: box-p3
+    security_opt:
+      - seccomp=../p0/seccomp/box.json
+    ports:
+      - "127.0.0.1:8443:8080"
+    volumes:
+      - ./sample-project:/workspace
+      # setup-token（コンテナを作り直しても残す。消すときは docker compose down -v）
+      - box-claude-token:/home/dev/.config/box-claude
+
+volumes:
+  box-claude-token:

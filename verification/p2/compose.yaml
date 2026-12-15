@@ -1,0 +1,24 @@
+# P2: Box のポリシーの検証
+# workspace イメージと seccomp は P0 のものを使う（../p0）。
+services:
+  ws-p2:
+    image: box-p0-workspace:0.1
+    build:
+      context: ../p0
+      dockerfile: Dockerfile.workspace
+    container_name: box-p2
+    security_opt:
+      - seccomp=../p0/seccomp/box.json
+    volumes:
+      - ./sample-project:/workspace
+      # 試験スクリプト・追加ポリシー・試験用 pack は読み取り専用で渡す（Box の中から書き換えられない）
+      - ./probe:/opt/p2:ro
+      - ./box-packs/p2-probe:/home/dev/.strands/box/packs/p2-probe:ro
+    depends_on: [echo]
+
+  echo:
+    image: python:3.12-slim
+    container_name: box-p2-echo
+    command: ["python", "-u", "/srv/echo.py"]
+    volumes:
+      - ./echo/echo.py:/srv/echo.py:ro

@@ -1,0 +1,23 @@
+# P0: Box をコンテナ内で起動できるかの検証
+#   ws-box     : 目標の構成。Docker 既定の seccomp に Box が必要とする 4 syscall だけを追加
+#   ws-default : 比較用。Docker 既定のまま（Box は起動できない＝期待どおりの失敗）
+# どちらも privileged・ケーパビリティ追加・/proc マスク解除はしない。
+x-workspace: &workspace
+  build:
+    context: .
+    dockerfile: Dockerfile.workspace
+  image: box-p0-workspace:0.1
+  volumes:
+    - ./sample-project:/workspace
+
+services:
+  ws-box:
+    <<: *workspace
+    container_name: box-p0-box
+    security_opt:
+      - seccomp=./seccomp/box.json
+
+  ws-default:
+    <<: *workspace
+    container_name: box-p0-default
+    profiles: ["compare"]

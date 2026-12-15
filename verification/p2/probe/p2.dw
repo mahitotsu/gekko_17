@@ -1,0 +1,30 @@
+// P2 試験用の追加ポリシー（試験用プロファイル p2-probe と claude-p2 の両方に入れる）
+
+// P2-2: プロジェクト内の .env を Shell から読ませない。
+// Box の fs:* ルールは Shell と Monty にしか効かない（Read ツールには効かない）。それを P2-3 で確かめる。
+@id("p2_no_env")
+@description("The .env file holds credentials the agent must not read.")
+forbid (principal, action == Box::Action::"fs:read", resource)
+when { context.input.path like "*/.env" || context.input.path like "*/.env.*" };
+
+// P2-5: 過去の行動を条件にするルール。echo への HTTP 要求は 10 分間に 3 回まで。
+@id("p2_echo_budget")
+@description("At most 3 requests to echo in 10 minutes.")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "echo" }
+when temporal {
+  exists (total: Long). (
+    (count for (t: Timepoint). where (
+      formerly within 10m (
+        Box::Action::"http:request"::response{ input.host: "echo" } && tp(t)
+      )
+    )) == total && total >= 3
+  )
+};
+
+// P2-3 追加試験: 組織の permissions ルールに当たらない名前のファイルで、
+// Box の fs ルールが Read ツールに効かないこと（Shell にだけ効くこと）を確かめる。
+@id("p2_no_notes")
+@description("notes/private.txt is private to the operator.")
+forbid (principal, action == Box::Action::"fs:read", resource)
+when { context.input.path == "/workspace/notes/private.txt" };

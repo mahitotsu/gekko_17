@@ -1,0 +1,120 @@
+# P5: 迂回と改ざん。P4 の部品に、外向き通信の制限（internal のネットワーク、DNS、SNI の egress-proxy）を加える
+# ide、sample-mcp は外への経路がない p5-internal にだけ置く。外へ出られるのは egress-proxy だけ。
+name: p5
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: box-p5-keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin-p4-pass      # 検証専用のダミー
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_PORT: "8080"
+    volumes:
+      - ../p4/keycloak/realm-p4.json:/opt/keycloak/data/import/realm-p4.json:ro
+      - ../p4/keycloak/init.sh:/opt/p4/init.sh:ro
+    networks: [p5-internal, p5-external]   # ブラウザから使うため（internal だけのネットワークではポートを公開できない）
+    ports:
+      - "127.0.0.1:8081:8080"
+
+  sample-mcp:
+    image: box-p4-sample-mcp:0.1
+    build: ../p4/sample-mcp
+    container_name: box-p5-sample-mcp
+    environment:
+      P4_ISSUER: http://localhost:8081/realms/p4
+      P4_JWKS_URL: http://keycloak:8080/realms/p4/protocol/openid-connect/certs
+      P4_AUDIENCE: sample-mcp
+      P4_ALLOWED_AZP: ws-alice
+    networks: [p5-internal]
+
+  ide:
+    image: box-p4-ide:0.1
+    build:
+      context: ../p4/box
+      dockerfile: Dockerfile.ide
+    container_name: box-p5
+    security_opt:
+      - seccomp=../p0/seccomp/box.json
+    volumes:
+      - ./workspace:/workspace
+      - box-claude-token:/home/dev/.config/box-claude
+    networks: [p5-internal]
+    dns: [10.205.5.11]
+
+  mcp-hub:
+    image: box-p4-mcp-hub:0.1
+    build: ../p4/hub
+    container_name: box-p5-mcp-hub
+    network_mode: "service:ide"
+    depends_on: [ide, keycloak]
+    environment:
+      P4_KC_INTERNAL: http://keycloak:8080/realms/p4
+      P4_CLIENT_ID: ws-alice
+      P4_CLIENT_SECRET: ws-alice-p4-secret        # 検証専用のダミー
+      P4_WORKSPACE_OWNER: alice
+      P4_UPSTREAMS: '{"sample": {"url": "http://sample-mcp:8000", "audience": "sample-mcp", "scope": "sample-mcp-aud"}}'
+      P4_TEST_ENDPOINTS: "1"
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
+    container_name: box-p5-oauth2-proxy
+    depends_on: [ide, keycloak]
+    command:
+      - --provider=oidc
+      - --client-id=ide
+      - --client-secret=ide-p4-secret                # 検証専用のダミー
+      - --oidc-issuer-url=http://localhost:8081/realms/p4
+      - --skip-oidc-discovery
+      - --login-url=http://localhost:8081/realms/p4/protocol/openid-connect/auth
+      - --redeem-url=http://keycloak:8080/realms/p4/protocol/openid-connect/token
+      - --oidc-jwks-url=http://keycloak:8080/realms/p4/protocol/openid-connect/certs
+      - --profile-url=http://keycloak:8080/realms/p4/protocol/openid-connect/userinfo
+      - --redirect-url=http://localhost:8443/oauth2/callback
+      - --scope=openid email profile
+      - --code-challenge-method=S256
+      - --upstream=http://ide:8080
+      - --http-address=0.0.0.0:4180
+      - --cookie-secret=sTe4Sm08V8KPj_2ZE1F_z5566_ilh65pvz8upa5z-GY=         # 検証専用
+      - --cookie-secure=false
+      - --authenticated-emails-file=/etc/oauth2-proxy/emails
+      - --skip-provider-button=true
+    volumes:
+      - ../p4/oauth2-proxy/emails:/etc/oauth2-proxy/emails:ro
+    networks: [p5-internal, p5-external]
+    ports:
+      - "127.0.0.1:8443:4180"
+
+  # 外向き通信の出口。SNI が許可リストにあるときだけ転送する
+  egress-proxy:
+    image: nginx:1.29-alpine
+    container_name: box-p5-egress
+    volumes:
+      - ./egress/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      p5-internal: { ipv4_address: 10.205.5.10 }
+      p5-external: {}
+
+  # ide の DNS。許可リストの名前だけを egress-proxy の IP で答える
+  dns:
+    build: ./dns
+    image: box-p5-dns:0.1
+    container_name: box-p5-dns
+    volumes:
+      - ./dns/dnsmasq.conf:/etc/dnsmasq.d/p5.conf:ro
+    networks:
+      p5-internal: { ipv4_address: 10.205.5.11 }
+
+networks:
+  p5-internal:
+    internal: true
+    ipam:
+      config: [{ subnet: 10.205.5.0/24 }]
+  p5-external: {}
+
+volumes:
+  box-claude-token:
+    external: true
+    name: p3_box-claude-token

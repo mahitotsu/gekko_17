@@ -1,0 +1,25 @@
+# P1: モデル認証（setup-token の差し込み）の検証
+# workspace イメージと seccomp は P0 のものを使う（../p0）。
+services:
+  ws-p1:
+    image: box-p0-workspace:0.1
+    build:
+      context: ../p0
+      dockerfile: Dockerfile.workspace
+    container_name: box-p1
+    security_opt:
+      - seccomp=../p0/seccomp/box.json
+    volumes:
+      - ./sample-project:/workspace
+      # 試験スクリプトと試験用 pack は読み取り専用で渡す（Box の中から書き換えられない）
+      - ./probe:/opt/p1:ro
+      - ./box-packs/p1-probe:/home/dev/.strands/box/packs/p1-probe:ro
+    depends_on: [echo]
+
+  # 受け取ったヘッダーをログに出す試験用サーバー（「許可した宛先」の代わり）
+  echo:
+    image: python:3.12-slim
+    container_name: box-p1-echo
+    command: ["python", "-u", "/srv/echo.py"]
+    volumes:
+      - ./echo/echo.py:/srv/echo.py:ro

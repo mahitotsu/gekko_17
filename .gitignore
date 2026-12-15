@@ -1,0 +1,14 @@
+# 試験のたびに作り直されるもの・試験結果
+verification/p5/workspace/
+verification/*/results/
+
+# 秘密の名前のパターン（検証用のダミーも含めて置かない）
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ローカルの設定
+.claude/settings.local.json

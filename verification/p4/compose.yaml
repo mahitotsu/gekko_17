@@ -1,0 +1,91 @@
+# P4: MCP 向けの OAuth（トークン交換と呼び出し主体の検証）
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: box-p4-keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin-p4-pass      # 検証専用のダミー
+      KC_HOSTNAME: http://localhost:8081              # ブラウザから見える URL（トークンの iss もこれ）
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"         # コンテナ同士は http://keycloak:8080 で通信する
+      KC_HTTP_PORT: "8080"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/realm-p4.json:/opt/keycloak/data/import/realm-p4.json:ro
+      - ./keycloak/init.sh:/opt/p4/init.sh:ro
+    ports:
+      - "127.0.0.1:8081:8080"
+
+  sample-mcp:
+    build: ./sample-mcp
+    image: box-p4-sample-mcp:0.1
+    container_name: box-p4-sample-mcp
+    environment:
+      P4_ISSUER: http://localhost:8081/realms/p4
+      P4_JWKS_URL: http://keycloak:8080/realms/p4/protocol/openid-connect/certs
+      P4_AUDIENCE: sample-mcp
+      P4_ALLOWED_AZP: ws-alice
+
+  # ワークスペース（code-server、Box、Claude Code）。ポートは公開しない（入口は oauth2-proxy だけ）
+  ide:
+    build:
+      context: ./box
+      dockerfile: Dockerfile.ide
+    image: box-p4-ide:0.1
+    container_name: box-p4
+    security_opt:
+      - seccomp=../p0/seccomp/box.json
+    volumes:
+      - ./sample-project:/workspace
+      - box-claude-token:/home/dev/.config/box-claude
+
+  # MCP hub。ワークスペースとネットワークを共有し（127.0.0.1:9100 と 9101）、プロセスとファイルは分ける
+  mcp-hub:
+    build: ./hub
+    image: box-p4-mcp-hub:0.1
+    container_name: box-p4-mcp-hub
+    network_mode: "service:ide"
+    depends_on: [ide, keycloak]
+    environment:
+      P4_KC_INTERNAL: http://keycloak:8080/realms/p4
+      P4_CLIENT_ID: ws-alice
+      P4_CLIENT_SECRET: ws-alice-p4-secret        # 検証専用のダミー
+      P4_WORKSPACE_OWNER: alice
+      P4_UPSTREAMS: '{"sample": {"url": "http://sample-mcp:8000", "audience": "sample-mcp", "scope": "sample-mcp-aud"}}'
+      P4_TEST_ENDPOINTS: "1"                       # P4-5 の試験用（管理用のポートにだけ出る）
+
+  # IDE の入口（OIDC）。alice だけを通す
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
+    container_name: box-p4-oauth2-proxy
+    depends_on: [ide, keycloak]
+    command:
+      - --provider=oidc
+      - --client-id=ide
+      - --client-secret=ide-p4-secret                # 検証専用のダミー
+      - --oidc-issuer-url=http://localhost:8081/realms/p4
+      - --skip-oidc-discovery
+      - --login-url=http://localhost:8081/realms/p4/protocol/openid-connect/auth
+      - --redeem-url=http://keycloak:8080/realms/p4/protocol/openid-connect/token
+      - --oidc-jwks-url=http://keycloak:8080/realms/p4/protocol/openid-connect/certs
+      - --profile-url=http://keycloak:8080/realms/p4/protocol/openid-connect/userinfo
+      - --redirect-url=http://localhost:8443/oauth2/callback
+      - --scope=openid email profile
+      - --code-challenge-method=S256
+      - --upstream=http://ide:8080
+      - --http-address=0.0.0.0:4180
+      - --cookie-secret=sTe4Sm08V8KPj_2ZE1F_z5566_ilh65pvz8upa5z-GY=         # 検証専用
+      - --cookie-secure=false
+      - --authenticated-emails-file=/etc/oauth2-proxy/emails
+      - --skip-provider-button=true
+    volumes:
+      - ./oauth2-proxy/emails:/etc/oauth2-proxy/emails:ro
+    ports:
+      - "127.0.0.1:8443:4180"
+
+volumes:
+  # setup-token（P3 のボリュームを引き継ぐ。P3 で設定済みなら設定し直さなくてよい）
+  box-claude-token:
+    external: true
+    name: p3_box-claude-token

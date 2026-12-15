@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "matcher": "view|edit|create|grep|rg|glob|bash|powershell",
+        "bash": "node \".github/hooks/agent-security/pre-tool-use.js\"",
+        "powershell": "node \".github/hooks/agent-security/pre-tool-use.js\"",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

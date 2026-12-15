@@ -1,0 +1,50 @@
+# P3 workspace: P0 のイメージ（Box、Claude Code 2.1.345、dev ユーザー）に、
+# Web 版 VS Code（code-server）、Claude Code 拡張、Box ラッパー、managed settings を加える。
+FROM box-p0-workspace:0.1
+
+ARG CODE_SERVER_VERSION=4.150.0
+ARG CODE_SERVER_SHA256=534c93fc2c137fbc1f4a3ae7a883b41dadd60c3741f7b9dc08a4965d41a5adb3
+ARG EXT_VERSION=2.1.345
+ARG EXT_SHA256=b132cba1ef6efbca98a3e651c841c2e8ce3f84fe971979e587c2c679bf2f91e3
+
+USER root
+
+# code-server（版とチェックサムを固定）
+RUN curl -fsSL -o /tmp/cs.deb "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server_${CODE_SERVER_VERSION}_amd64.deb" \
+ && echo "${CODE_SERVER_SHA256}  /tmp/cs.deb" | sha256sum -c - \
+ && apt-get update && apt-get install -y --no-install-recommends /tmp/cs.deb \
+ && rm -rf /tmp/cs.deb /var/lib/apt/lists/*
+
+# Box ラッパー（root 所有。開発者もエージェントも変更できない）
+COPY box-claude/box-claude box-claude/claude-ide-wrapper box-claude/box-claude-set-token /opt/box-claude/bin/
+COPY box-claude/secret-patterns /opt/box-claude/etc/secret-patterns
+RUN chmod 755 /opt/box-claude/bin/* && chmod 644 /opt/box-claude/etc/secret-patterns \
+ && ln -s /opt/box-claude/bin/box-claude-set-token /usr/local/bin/box-claude-set-token \
+ # ターミナルの `claude` はラッパーに向ける（npm の claude へのリンクを置き換える）
+ && rm /usr/local/bin/claude && ln -s /opt/box-claude/bin/box-claude /usr/local/bin/claude
+
+# managed settings（root 所有、読み取り専用）
+COPY box-claude/managed-settings.json /etc/claude-code/managed-settings.json
+RUN chmod 755 /etc/claude-code && chmod 644 /etc/claude-code/managed-settings.json
+
+USER dev
+
+# Claude Code 拡張（Open VSX、版とチェックサムを固定。CLI と同じ版）
+RUN curl -fsSL -o /tmp/ext.vsix "https://open-vsx.org/api/Anthropic/claude-code/linux-x64/${EXT_VERSION}/file/Anthropic.claude-code-${EXT_VERSION}@linux-x64.vsix" \
+ && echo "${EXT_SHA256}  /tmp/ext.vsix" | sha256sum -c - \
+ && code-server --install-extension /tmp/ext.vsix \
+ && rm /tmp/ext.vsix
+# setup-token の置き場所（compose の名前付きボリュームで、コンテナを作り直しても残す）
+RUN mkdir -p /home/dev/.config/box-claude && chmod 700 /home/dev/.config/box-claude
+COPY --chown=dev:dev code-server/settings.json /home/dev/.local/share/code-server/User/settings.json
+
+# Box のプロファイル claude-ide。Claude Code はラッパー（/usr/local/bin/claude）ではなく、実体を直接指定する
+RUN cd /workspace && box profile create claude-ide --with claude,claude-subscription \
+      --option claude.host=anthropic \
+      --option claude.path=/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe \
+      --policy scoped \
+ && box profile show claude-ide --full > /dev/null
+
+EXPOSE 8080
+# --disable-workspace-trust: VS Code のフォルダの信頼の確認を出さない（計画書 D11）
+CMD ["code-server", "--bind-addr", "0.0.0.0:8080", "--auth", "none", "--disable-telemetry", "--disable-update-check", "--disable-workspace-trust", "/workspace"]

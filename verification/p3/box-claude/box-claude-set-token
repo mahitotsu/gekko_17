@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# setup-token を、開発者だけが読めるファイル（プロジェクトの外、権限 0600）に保存する。
+# 既定の環境変数には入れない。誤って Box を通さずに起動したとき、認証情報がなく失敗するようにするため（fail-safe）。
+set -euo pipefail
+f=$HOME/.config/box-claude/token
+mkdir -p "$(dirname "$f")"; chmod 700 "$(dirname "$f")"
+printf 'setup-token を貼り付けて Enter（表示されません）: ' >&2
+read -rs t; echo >&2
+[ -n "$t" ] || { echo "空のため保存しませんでした。" >&2; exit 1; }
+umask 077; printf '%s' "$t" > "$f"
+echo "保存しました（${#t} 文字）: $f" >&2
