@@ -12,3 +12,6 @@ verification/*/results/
 
 # ローカルの設定
 .claude/settings.local.json
+
+# 検証の対象外（GitHub Copilot のエージェント向けの hook。手元にだけ置く）
+.github/hooks/
