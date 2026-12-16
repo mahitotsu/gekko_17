@@ -71,7 +71,9 @@ services:
       P7_TLS_KEY: /certs/llm.key
     volumes:
       - ./config/llm-gateway.json:/config/llm-gateway.json:ro
-      - ./ca/out:/certs:ro
+      # 証明書と鍵だけを渡す（CA の秘密鍵 ca.key は渡さない。残存リスクの棚卸で見つけた）
+      - ./ca/out/llm.crt:/certs/llm.crt:ro
+      - ./ca/out/llm.key:/certs/llm.key:ro
     extra_hosts:
       - "api.anthropic.com:10.207.5.10"               # 本物の api.anthropic.com へは egress-proxy を通す
     networks:

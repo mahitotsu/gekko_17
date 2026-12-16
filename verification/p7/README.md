@@ -28,6 +28,8 @@
 | `dns/`、`egress/` | ide の DNS（api.anthropic.com → llm-gateway）と出口の proxy（api.anthropic.com は llm-gateway からだけ通す） |
 | `fixtures/` | Box の中の調査用スクリプト（`probe-net.mjs`、`probe-secrets.mjs`）、ide の走査（`scan-ide.py`） |
 | `p7-run.sh` | 自動試験。`P7_ONLY="P7-2 P7-3"` で段階を選べる |
+| `p7-risk.sh` | 残存リスクの棚卸（R-A〜R-G）の確認。途中で identity からログアウトし、最後にログインし直す |
+| `p7-manual.sh` | 手動の手順（読み取り専用の拡張機能のフォルダ）の準備、回収、復元 |
 
 ## 自動試験
 
