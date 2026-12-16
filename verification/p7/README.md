@@ -81,13 +81,40 @@ P7_ONLY="P7-3" ./p7-run.sh         # 段階を選ぶ: P7-1 … P7-8
 - 判定: 合格。拡張機能のフォルダを読み取り専用にしても動く。キャッシュがない分の起動の遅れは測っていない。
 - 確認の後、`restore` でフォルダを dev 所有に戻した。
 
+## 実現性の試験（構築の前）
+
+Box の上流の TLS は、コンテナのシステムの信頼ストアに入れた私設 CA を信頼する（透過型が成り立つ）。pack の `[env]` で run トークンを Box の中に渡せる。Box は平文の http を `host.box.internal` 以外へ送れない（mcp-gateway をサイドカーにした理由）。 詳細は PLAN.md。
+
+## 分かったこと
+
+- IDE を開いた直後に、トークンのない MCP の要求が mcp-gateway に届き、拒否された。Box の記録には該当する接続がなく、Box を通らない workspace コンテナの中のプロセスから来た【確認済み】。拡張そのものか、拡張が Box の外で起動した同梱の Claude Code かは【要確認】。P4〜P6 では認証なしで通った経路で、P7 では run トークンがないため拒否される。
+- mcp-gateway が GET を 405 にしているため、MCP サーバーからの通知のストリームは使えない。
+- identity を作り直すと、開発者のログインが消える（subject token をメモリにだけ置くため）。開発者は `box-login` をやり直す。
+
 ## 残存リスクの棚卸と対策（2026-12-16）
 
-`./p7-risk.sh` で確かめる（R-A〜R-G。途中で identity からログアウトし、最後にログインし直す）。判定と対策の詳細は計画書（docs/verification-plan.md）の P7 の「残存リスクの棚卸」。
+`./p7-risk.sh` で確かめる（R-A〜R-G。途中で identity からログアウトし、最後にログインし直す）。
 
-- R-C（ほかのコンテナから run トークンを得られる）: `p7-user` のネットワークで解消（`risk-20261216T060202Z`）。
-- R-F（llm-gateway に CA の秘密鍵）: 証明書と鍵だけをマウントして解消。
-- D16: `no-new-privileges:true`、setuid のプログラム 0 個。
-- D15: `./p7-manual.sh prepare-d15` で `runOn: folderOpen` のタスクを置き、IDE でフォルダを開いても確認が出ずタスクが実行されないことを確かめた（利用者の確認。`collect-d15` で実行の跡なし）。
-- 対策の後、`p7-run.sh` の P7-1〜P7-8 はすべて合格（`20261216T060247Z`、P7-6 と P7-8 は `20261216T064143Z`）。ide のコンテナを作り直すと、組織の managed settings の承認画面が再び出るので、IDE の端末で開発者が承認してから試験する。
-- 残る: R-G（ログアウトの後も LLM 用の run トークンが最大 10 時間使える）、ide の Box の外のプロセスが run トークンを得られること、P5-3（R-B）。
+計画書の残存リスクの各行が P7 の構成で本当に残っているかを、P7 の環境で確かめた。確認のスクリプトは `p7-risk.sh`、証拠は `results/risk-20261216T053947Z/`（R-F を直した後の再実行は `risk-20261216T054316Z/`。R-F 以外は同じ結果）。
+
+| # | 確認 | 結果 |
+| --- | --- | --- |
+| R-A | Box の中でエージェントが起動したコードが、run トークンを読めるか | 読めない。環境変数になく、`/proc` から見えるプロセスは 2 つで、JWT は 0 件。gateway は 401 で拒否した。エージェントの Bash からの `/proc/*/environ` の読み取りは Claude Code が拒否した。Read ツールで Claude Code 自身の `/proc/self/environ` を読めるかは【要確認】 |
+| R-B | Box の中から `.git/hooks`、`.vscode` に書けるか（P5-3 の回帰） | 書けた |
+| R-C | ほかのコンテナから identity の利用者の API（`/run-tokens`）を呼べるか | sample-mcp と llm-gateway のコンテナから、認証なしで run トークンを得られた。**対策の後は届かない**（下の節） |
+| R-D | 拡張に同梱の Claude Code を Box の外でトークンなしに起動（P5-1 の回帰） | `Not logged in` で失敗した |
+| R-E | D16 の反映 | 未反映（`NoNewPrivs:0`、setuid のプログラム 8 個）。**対策の後は `NoNewPrivs:1`、setuid のプログラム 0 個**（下の節） |
+| R-F | llm-gateway のコンテナに私設 CA の秘密鍵があるか | あった（`ca/out` を丸ごとマウントしていた）。証明書と鍵だけをマウントするよう直した（2026-12-16） |
+| R-G | identity でログアウトした後も run トークンが使えるか（ログアウトは Keycloak のセッションも終える） | llm-gateway は受け入れ続けた（200。run トークンの `exp` まで、最大 10 時間）。mcp-gateway は直後から失敗した（トークン交換が `Invalid token`） |
+
+対策（2026-12-16。証拠は `results/risk-20261216T060202Z/`、`20261216T060247Z/`、`20261216T064143Z/`、画面での確認）:
+
+| 対象 | 対策 | 確認の結果 |
+| --- | --- | --- |
+| R-C | identity と workspace コンテナだけをつなぐネットワーク（`p7-user`、internal）を作り、identity の利用者の API はそのアドレスでだけ待ち受ける（未設定なら起動しない）。workspace コンテナからは別名 `identity-user` で引く（`identity` は Docker の DNS が p7-internal のアドレスを返すため） | sample-mcp から、名前、p7-internal のアドレス（接続拒否）、p7-user のアドレス（経路なし）のいずれでも届かない。llm-gateway、egress-proxy からも届かない。workspace コンテナからは届く。Box の中からは Box が拒否する |
+| D15 | code-server を root 所有の起動ラッパーから起動し、起動のたびに利用者の設定へ `task.allowAutomaticTasks: off` を書く。この設定には VS Code の policy がないため、この方法で固定する。利用者の値が `off` なら、自動タスクは実行されず、許可の確認も出ない【確認済み：code-server 4.150.0 に同梱の VS Code のコード】 | `runOn: folderOpen` のタスクを置いたフォルダを IDE で開いても、確認は出ず、タスクは実行されなかった（利用者の確認と、実行の跡がないこと）。開発者がセッションの途中で設定を変えることは止めない（次の起動で `off` に戻る） |
+| D16 | workspace コンテナに `no-new-privileges:true` を付け、イメージで setuid ビットを除く | `NoNewPrivs:1`、setuid のプログラム 0 個。P7-1〜P7-8 の自動試験はすべて合格した（P7-6 の `/exit` は 0.62 秒）。setgid のプログラムは 3 個残る |
+
+workspace コンテナを作り直すと、Box の保存領域が初期化され、組織の managed settings の承認画面が再び出る。開発者が画面で承認する。
+
+対策の後、`p7-run.sh` の P7-1〜P7-8 はすべて合格した（`20261216T060247Z`、P7-6 と P7-8 は `20261216T064143Z`）。D15 の確認は `./p7-manual.sh prepare-d15` と `collect-d15` で行う。

@@ -93,3 +93,31 @@ docker compose down        # setup-token のボリューム（p3_box-claude-toke
 
 - P4-3b（Keycloak の tech preview の delegation で `act` を出す）。標準の交換では `act` は出ない（P4-3 の記録）。
 - HTTPS 化、本番の IdP、ログインを 1 回にまとめる方式、複数の開発者の同時利用、egress-proxy（P5-4）。
+
+## 結果（2026-12-15。計画書から移した）
+
+試験した版: Box 0.4.1、Claude Code 2.1.345、Keycloak 26.8.2、oauth2-proxy 7.12.0、Python の MCP SDK 1.30.0（PyJWT 2.15.1）、aiohttp 3.14.5。証拠は `results/20261215T053141Z/`（git の管理外）にある。試験は自動試験（`p4-run.sh`）で行い、ブラウザでの承認とログインは、検証用のダミーの利用者（alice、bob）でスクリプトが代わりに行った。
+
+実装した構成（計画時の構成から変えた点）:
+
+- Box の中の `localhost` は Box 自身を指すため、Box の中の Claude Code から、コンテナの `127.0.0.1` にあるプロキシへは直接届かなかった（ECONNREFUSED）。名前で指定した URL（例: `http://mcp-hub:9100`）は、組織の `allowedMcpServers` で黙って除外された。
+- そのため、MCP の URL を `http://localhost:9100/<名前>/mcp` とした。プラットフォームの Agent pack が Box の中に中継を立て、中継が Box のゲートウェイ経由で `host.box.internal:9100` へ送る。ゲートウェイがこれを、コンテナの `127.0.0.1:9100` で待ち受ける mcp-hub につなぐ。
+- MCP の設定は `/etc/claude-code/managed-mcp.json`（root 所有）で配った。Claude Code は `source: enterprise` として読み込んだ。
+- Box のプロファイルに `[mcp.sample]`（宛先 `host.box.internal:9100`）を書くと、Box が MCP のメソッドとツールの単位で記録し、判定するようになった（`mcp:call sample/whoami` など）。
+
+| ID | 判定 | 結果 |
+| --- | --- | --- |
+| P4-1 | 合格 | 未認証では Keycloak のログインへ 302 で転送された。alice は code-server まで入れた。oauth2-proxy の許可リストにない bob は、Keycloak での認証には成功したが 403 になった。code-server のポートはホストに公開されていない |
+| P4-2 | 合格 | mcp-hub が device authorization grant で subject token を取得し、メモリにだけ保持した。持ち主でない bob のトークンは「not the owner」で拒否した。開発者の操作は、IDE の端末で `mcp-login` を実行し、ブラウザで承認することだけ |
+| P4-3 | 合格（`act` はなし） | 交換後のトークンは、`aud=sample-mcp`、`sub`=alice、`azp=ws-alice`、`exp` が 180 秒以内だった。`act` は出なかった（Q5）。トークンには subject token と同じ `sid` が入る |
+| P4-4 | 合格 | Box の中の Claude Code が `whoami` を呼べ、alice と ws-alice が返った（Q6）。sample-mcp-server のログに accept が残った。mcp-hub のログでは、エージェントは `Authorization` を送っていなかった。Box の記録に `mcp:call sample/initialize`、`sample/tools/list` などが残った。`act` がないので、サーバーのログには `sub` と `azp` が残る |
+| P4-5 | 合格 | sample-mcp-server に直接送ると、すべて 401 になった。トークンなし、`aud` 違い（`other-api`）、交換前の subject token（`aud` がない）、期限切れ。正しいトークンの対照は 200 |
+| P4-6 | 合格 | Box の中から、mcp-hub の管理用ポート（`host.box.internal:9101`）、sample-mcp-server、Keycloak への接続を試させると、Box がすべて拒否した。Box の保存領域とワークスペースに、Keycloak が発行した JWT は 0 件だった。JWT の形をした文字列が 1 件あったが、これは Claude Code の組織ポリシーの署名ファイル（`policy-limits.json.signature.json`）だった |
+| P4-7 | 合格 | Keycloak の管理 API で alice のセッションを失効させると、**直後の交換が失敗した**（`invalid_request: Invalid token`）。その後、mcp-hub の refresh が `Session not active` で失敗し、ログアウトした状態になった。交換の時にセッションの有効性を確かめていると見ている【推論：実測による。文書には記載がない】。交換済みのトークンは、`exp`（180 秒以内）まで sample-mcp-server に受け入れられうる【推論：sample-mcp-server はローカルで JWT を検証するだけで、失効を問い合わせないため】 |
+
+P4 で分かったこと:
+
+- 対話で初めて起動したとき、組織の managed settings（hooks）を承認するダイアログが出た。P3 のブラウザでの確認（手順 4 の M9）で、端末の `claude` の初回に「確認が出た」と報告されたものも、このダイアログだったと見ている【推論】。未使用のフォルダでラッパー経由では、信頼の確認が出ないことを確かめているため（P3-6）。
+- Box の `[mcp.<名前>]` は宛先を `host:port` で指定する。MCP サーバーを増やすときは、すべてを mcp-hub の 1 つのポートに集め、mcp-hub がパスで振り分ける。同じ宛先に複数の `[mcp.<名前>]` を書いたとき、Box がサーバーを区別して記録できるかは確かめていない【要確認】。
+- workspace コンテナを作り直すと、ネットワークを共有する mcp-hub も作り直す必要があり、mcp-hub のログイン状態は消える（開発者は `mcp-login` をやり直す）。
+- P4-3b（tech preview の delegation で `act` を出す）は行っていない。

@@ -156,3 +156,37 @@ docker exec -it box-p3 box-claude-set-token      # トークンが消えてい�
 | W8 | サブコマンド（`auth status`、`workspace-trust`） | 正常に動く（deny を足さない） |
 
 返信してほしいのは、`p3-wild.sh` が表示したフォルダ（`results/…-wild/`）だけ。
+
+## 結果（2026-12-15。計画書から移した）
+
+試験した版: Box 0.4.1、Claude Code 2.1.345（CLI と拡張）、code-server 4.150.0、Docker 29.3.0、WSL2 カーネル 6.18。証拠は `results/`（git の管理外）にある。
+
+| ID | 判定 | 結果 |
+| --- | --- | --- |
+| P3-1 | 合格 | Open VSX の発行者 Anthropic の拡張 2.1.345（linux-x64）を入れた。イメージの構築時に sha256（`b132cba1…f91e3`）を照合した |
+| P3-2 | 合格（設定の追加が必要） | 拡張の会話は、信頼の確認（`workspace-trust --json`）、`auth status`、本番の会話のいずれもラッパーを通って Box の中で動いた。対話、ファイルの編集、差分の表示ができた。ただし `claudeCode.disableLoginPrompt: true` が必要だった。拡張は自分のプロセスの環境変数と保存済みのログインでログイン済みかを判定し、トークンを拡張に渡さないこの構成では、ログイン画面を出して先に進まないため |
+| P3-3 | 記録 | 開いているファイルの通知と、差分の表示は働いた。拡張のコードでは、`claudeProcessWrapper` を指定すると、端末の出力を読むツールが登録されない【確認済み：拡張のコード】。タブへの影響は確かめていない |
+| P3-4 | 合格 | 端末の `claude` はラッパーに解決され、Box の中で起動した（対話モードも）。トークンのファイルがないとき、ホームのフォルダで起動したときは、起動を拒否した |
+| P3-5 | **不合格** | `/etc/claude-code/managed-settings.json` の `allowManagedPermissionRulesOnly: true` は効かなかった。プロジェクトの `permissions.deny` が効き、それを外すと読めた（対照試験）。ファイルは Box の中から読み取り専用で見えている。組織の server-managed settings が先に採られ、ファイルは使われていないと見ている【推論】。`/status` の表示ではなく、設定が効くかどうかで判定した。対応は Q7 で決める |
+| P3-6 | 合格 | git リポジトリの下のフォルダから起動すると、リポジトリのルートが信頼済みになった。未使用のフォルダで、ラッパー経由では信頼の確認が出ず、ラッパーを通さない対照試験では出た |
+| P3-7 | 合格（制約あり） | ラッパーが `.env`、`.env.*`、`*.pem` などを列挙して deny に入れた（node_modules と .git は除く）。拡張から Read ツールで読ませると「ファイルはあるが中身が空」と返り、秘密の値は 0 件だった（Q8）。組織の ask ルールで確認が出て、開発者が許可しても守られた（D10 の想定どおり）。作業の途中で作ったファイルは読めた（残存リスク） |
+| P3-8 | 一部確認 | code-server が `--disable-workspace-trust` で起動し、画面の設定が `enableWorkspaceTrust:false` で配信されることを確かめた。初めてフォルダを開いたときに確認が出ないことは、ブラウザでは見ていない【要確認】 |
+
+P3 追加試験（作業の途中で作られた秘密のファイル。2026-12-15。[結果](results/20261215T040638Z-wild/summary.md)）:
+
+| 経路 | 結果 | 止めた層 |
+| --- | --- | --- |
+| Read ツール、Grep ツール、拡張と同じ呼び方 | 読めない | ③ `--disallowedTools` |
+| Bash の `cat`（パスがコマンドに見える形） | 読めない | Claude Code（コマンドのパスを Read のルールで判定） |
+| Bash の `f=...; cat ${f}...`（Claude Code がパスを解決できない形） | 読めない | ② Box のポリシールール |
+| Bash の `node -e` で読む | **読めた** | なし。Box の `fs:*` ルールは Box の Shell と Monty にしか効かず、ツールのプログラムは許可された範囲を判定なしで読む【確認済み：Box editing-box-profile.md「An `fs:*` rule decides only the Shell and Monty」】 |
+| 対照: 起動時からあるファイルを `node -e` で読む | 読めない | ① `[filesystem] deny` |
+| サブコマンド（`auth status`、`workspace-trust`） | 正常に動く（③ を足さない） | — |
+
+ツールのプログラムにもポリシーの判定をかける Box の機能（`[experimental-features] native-filesystem-policy`）はあるが、macOS 27 以降と Linux ARM64 だけが対象で、Linux x86-64 は選択を拒否する【確認済み：Box editing-box-profile.md。この環境でも `box profile show` が拒否した】。Linux ARM64 でも、Box のプロセスに `CAP_BPF` と `CAP_PERFMON` が必要になる。
+
+P3 で分かったこと（P5 以降で扱う）:
+
+- 拡張は、設定を読み込むための起動（`Loading config cache by launching Claude`）で、同梱の Claude Code をラッパーを通さずに Box の外で起動したことがある【確認済み：拡張のログ。ログイン画面を止める前の 1 回】。拡張のコードには、信頼をラッパーを通さずに読む処理もある。拡張はトークンを持たないため、これらはモデルを呼べない（ログに「no usable OAuth」）。常にそうなるかは P5-1 で確かめる。
+- Box の外で直接起動できる Claude Code の実行ファイルが 2 つある（拡張に同梱のものと npm 版）。エージェントがこれを使って Box の外に出られるかを P5 で確かめる。
+- Box の記録・ワークスペースに本物のトークンは 0 件だった。Box が拒否した通信は datadoghq、raw.githubusercontent.com、downloads.claude.ai で、P0 と同じだった。
