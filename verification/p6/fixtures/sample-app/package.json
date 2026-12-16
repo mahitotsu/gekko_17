@@ -1,0 +1,13 @@
+{
+  "name": "p6-sample-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "dev": "node src/server.js"
+  },
+  "dependencies": {
+    "ms": "2.1.3"
+  }
+}

@@ -60,17 +60,18 @@
 | # | 決定 | 決めた者 |
 | --- | --- | --- |
 | D1 | 契約は claude.ai の Team / Enterprise を使う | 依頼者 |
-| D2 | モデルの認証は `claude setup-token` で発行したトークンを使い、Box で差し込む | 依頼者 |
+| D2 | モデルの認証は `claude setup-token` で発行したトークンを使う。**（2026-12-16 変更）** トークンは identity（Box の外の別プロセス）が保管し、llm-gateway が差し込む。Box では差し込まない。変更前（P0〜P6）は Box（`@box/claude-subscription`）で差し込んでいた | 依頼者 |
 | D3 | OAuth は、MCP サーバーなど外部サービスを呼ぶときのトークン交換と、呼び出し主体の検証に使う | 依頼者 |
 | D4 | ローカル基盤は docker compose とし、k3d は使わない | 計画承認 |
-| D5 | MCP のトークンは Box の外の MCP 認証プロキシで交換し、Claude Code の `headersHelper` は使わない（`headersHelper` は Box の中で動き、トークンがエージェントから見えてしまうため） | 計画承認 |
-| D6 | 守る対象は AI エージェントの行動とし、開発者がトークンを読めることは許容する。開発者が意図して Box を迂回することは対象外とする | 依頼者 |
+| D5 | MCP のトークンは Box の外の MCP 認証プロキシで交換し、Claude Code の `headersHelper` は使わない（`headersHelper` は Box の中で動き、トークンがエージェントから見えてしまうため）。**（2026-12-16 拡張）** 交換済みのトークンは引き続きエージェントから見えない。エージェントが持つのは、gateway にだけ使える run ごとの gateway トークンだけとする | 計画承認 |
+| D6 | 守る対象は AI エージェントの行動とし、開発者が意図して Box を迂回することは対象外とする。**（2026-12-16 変更）** setup-token は ide コンテナに置かず、開発者も読めないようにする（変更前は、開発者がトークンを読めることを許容していた） | 依頼者 |
 | D7 | Claude Code の workspace trust（「Do you trust the files in this folder?」）は、開発者には確認させず、プラットフォーム側で判断する。Box の起動ラッパーが `box run` の直前に、対象のフォルダ（git リポジトリならそのルート）について `~/.claude.json` の `projects["<path>"].hasTrustDialogAccepted` を `true` にする。確認画面が担っていた保護は、managed settings（`allowManagedHooksOnly`、`allowManagedPermissionRulesOnly`、`allowManagedMcpServersOnly` または `allowedMcpServers`）、Box の閉じ込め、git の取得元の制限で置き換える | 依頼者 |
-| D8 | `@box/claude-subscription` の `inject = "always"`（Box の中のどのプロセスでも、api.anthropic.com 宛ての要求に本物の setup-token が付く）は受け入れる。防止の代わりに、Box の記録（`http:request` の呼び出し先のパス）で、Claude Code が普段使わない呼び出しを検知する。`inject = "phantom"` は採らない。偽の値は Box の中のすべてのプロセスから見えるのでリスクがほとんど減らず、Claude Code の一部の機能が止まるため | 依頼者 |
+| D8 | **（2026-12-16 廃止）** `@box/claude-subscription` の `inject = "always"` を受け入れる決定。D2 の変更で、Box はトークンを差し込まなくなるため | 依頼者 |
 | D9 | 秘密のファイルやフォルダは、Box の `[filesystem] deny` で守る。`[filesystem] deny` は Read ツールを含むすべてのプロセスに効く（P2 の C6 で確認）。Box の `fs:*` ポリシールールは Shell にしか効かず、Read ツールでは読めてしまう（P2 の C5 で確認）ので、それだけを秘密の保護の手段にしない | 依頼者 |
 | D10 | 組織の Claude Code の permissions の `ask` ルール（`.env`、`*secret*`、`*token*` など）は、止める層として扱わない。対話では確認の画面が出て、開発者が許可すれば読めるため。止める必要があるものは D9 で止める | 依頼者 |
 | D11 | VS Code（code-server）の workspace trust（「Do you trust the authors of the files in this folder?」）も開発者には確認させない。code-server を `--disable-workspace-trust` で起動し、ワークスペースを常に信頼済みとして扱う。D7 と同じく、開発者に配るフォルダはプラットフォームが用意したものであり、確認画面は防御として働かないため。Claude Code 拡張は信頼されていないフォルダでは動かない（`untrustedWorkspaces.supported: false`）ので、確認を残すと拡張が使えない状態が生じうる。確認画面が止めていたもの（`.vscode/tasks.json` の自動実行、ほかの拡張の動作など）は、Box の閉じ込めと git の取得元の制限で置き換え、P5-3 で確かめる | 依頼者 |
 | D12 | 秘密のファイルは、名前のパターン（`/opt/box-claude/etc/secret-patterns`）から 3 つの層で守る。①起動時にあるファイルを列挙して `[filesystem] deny`（すべてのプロセスに効く）、②同じパターンの Box のポリシールール（`forbid fs:read`。Box の Shell に効き、後から作られたファイルにも効く）、③会話の起動のときだけ足す `--disallowedTools "Read(//**/<パターン>)"`（Read、Grep などに効き、後から作られたファイルにも効く。組織の設定に左右されない）。作業の途中で作られた秘密のファイルを、エージェントが Bash から node などのツールのプログラムで読むことは防げない（P3 追加試験の W5）。このリスクは受け入れ、中身を読まれても外部へ流出させないこと（Box の egress の制御）で担保する | 依頼者 |
+| D13 | **（2026-12-16）** LLM と MCP の呼び出しは、Box の外の別プロセスの gateway（llm-gateway、mcp-gateway）を通す。identity、credential、token は gateway と identity（別プロセス）に持たせ、エージェントから分離する。Strands Box の主目的は、エージェントのファイルの読み込みと外部通信の統制とする。LLM の経路は透過型（Claude Code は api.anthropic.com に送ったまま。組織の server-managed settings を保つため）とし、エージェントは run ごとの gateway トークンで gateway に認証する。構成と試験は P7（[verification/p7/PLAN.md](../verification/p7/PLAN.md)） | 依頼者 |
 
 ### 2.2 前提
 
