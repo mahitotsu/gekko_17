@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# git-guard（C4 の試作。root 所有で /opt/box-claude/guard/bin/git に置き、Box の外の PATH の先頭に足す。Box の中の PATH からは外す）
+#   リポジトリの設定（.git/config、config.worktree、そこから include で読み込まれるファイル）に、
+#   許可リストにない鍵があれば git を実行しない。
+#   対象は fsmonitor、filter、diff.external、core.pager、alias などで、Box の外で外部コマンドを動かしうる。
+#   許可リスト方式にするのは、外部コマンドを動かす鍵を列挙しきれないため（安全側）。
+#   端末、code-server の Git 拡張、タスクのどれから呼ばれても効く（PATH を引き継ぐため）。
+#   止めないもの: git config（鍵を消して直すため。ただし -e/--edit は止める）、--version、help
+REAL=/usr/bin/git
+args=("$@"); g=(); i=0; sub=
+while [ $i -lt ${#args[@]} ]; do
+  a=${args[$i]}
+  case $a in
+    -C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix) g+=("$a" "${args[$((i+1))]}"); i=$((i+2)) ;;
+    --version|--help|-h|--html-path|--man-path|--info-path|--exec-path) exec "$REAL" "$@" ;;
+    -*) g+=("$a"); i=$((i+1)) ;;
+    *) sub=$a; break ;;
+  esac
+done
+case $sub in
+  ""|version|help) exec "$REAL" "$@" ;;
+  config)
+    for a in "${args[@]:$((i+1))}"; do case $a in -e|--edit) echo "git-guard: git config --edit は実行しません（core.editor がリポジトリの設定から変えられるため）。" >&2; exit 128 ;; esac; done
+    exec "$REAL" -c core.pager=cat "$@" ;;
+esac
+allow='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|quotepath|sparsecheckout|sparsecheckoutcone|untrackedcache)|remote\..+\.(url|pushurl|fetch|push|tagopt|prune|prunetags|mirror|promisor|partialclonefilter)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email|signingkey)|pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.(prune|prunetags)|init\.defaultbranch|extensions\.(worktreeconfig|objectformat|partialclone|preciousobjects)|submodule\..+\.(url|active|branch)|(commit|tag)\.gpgsign|gc\.auto|index\.version|include\.path|includeif\..+\.path)$'
+bad=$("$REAL" "${g[@]}" config --list --show-scope --name-only 2>/dev/null \
+  | awk -F'\t' '$1=="local"||$1=="worktree"{print $2}' | grep -Ev "$allow" | sort -u | paste -sd' ' -)
+if [ -n "$bad" ]; then
+  {
+    echo "git-guard: このリポジトリの設定に、許可していない鍵があるため git を実行しません: $bad"
+    echo "git-guard: エージェントが書いた可能性があります。中身を確かめ、不要なら git config --unset <鍵> で消してください（git config は止めません）。"
+  } >&2
+  exit 128
+fi
+exec "$REAL" "$@"
