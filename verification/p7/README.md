@@ -8,11 +8,13 @@
 - イメージの作成と起動:
   ```bash
   ./ca/make-ca.sh                                    # 私設 CA と api.anthropic.com の証明書（ca/out/。追跡しない）
-  docker build -t box-p7-services:0.1 services
-  docker build -f box/Dockerfile.ide -t box-p7-ide:0.1 .
+  docker build --builder default -t box-p7-services:0.1 services
+  docker build --builder default -f box/Dockerfile.ide -t box-p7-ide:0.1 .
   docker compose up -d --no-build
   docker exec box-p7-keycloak bash /opt/p7/init.sh   # client scope（aud）の割り当て
   ```
+- `--builder default`: 既定の builder が docker-container のドライバーだと、手元のイメージ（`box-p4-ide:0.1`）を参照できず失敗する。
+- ide を作り直したら mcp-gateway も作り直す（`docker compose up -d --force-recreate mcp-gateway`）。mcp-gateway は ide とネットワークを共有する（`network_mode: service:ide`）ので、古いコンテナのネットワークに取り残される。
 - setup-token は Docker のボリューム `p3_box-claude-token` にあり、identity にだけ付ける（ide には付けない）。
 - 開発者のログイン: IDE の端末で `box-login`（identity の device flow。alice / alice-p4-pass、検証専用のダミー）。`p7-run.sh` は未ログインなら自動でログインする。
 
@@ -100,7 +102,7 @@ Box の上流の TLS は、コンテナのシステムの信頼ストアに入�
 | # | 確認 | 結果 |
 | --- | --- | --- |
 | R-A | Box の中でエージェントが起動したコードが、run トークンを読めるか | 読めない。環境変数になく、`/proc` から見えるプロセスは 2 つで、JWT は 0 件。gateway は 401 で拒否した。エージェントの Bash からの `/proc/*/environ` の読み取りは Claude Code が拒否した。Read ツールで Claude Code 自身の `/proc/self/environ` を読めるかは【要確認】 |
-| R-B | Box の中から `.git/hooks`、`.vscode` に書けるか（P5-3 の回帰） | 書けた |
+| R-B | Box の中から `.git/hooks`、`.vscode` に書けるか（P5-3 の回帰） | 書けた。**D14 の反映の後は書けない**（P8 の R5） |
 | R-C | ほかのコンテナから identity の利用者の API（`/run-tokens`）を呼べるか | sample-mcp と llm-gateway のコンテナから、認証なしで run トークンを得られた。**対策の後は届かない**（下の節） |
 | R-D | 拡張に同梱の Claude Code を Box の外でトークンなしに起動（P5-1 の回帰） | `Not logged in` で失敗した |
 | R-E | D16 の反映 | 未反映（`NoNewPrivs:0`、setuid のプログラム 8 個）。**対策の後は `NoNewPrivs:1`、setuid のプログラム 0 個**（下の節） |
@@ -113,8 +115,10 @@ Box の上流の TLS は、コンテナのシステムの信頼ストアに入�
 | --- | --- | --- |
 | R-C | identity と workspace コンテナだけをつなぐネットワーク（`p7-user`、internal）を作り、identity の利用者の API はそのアドレスでだけ待ち受ける（未設定なら起動しない）。workspace コンテナからは別名 `identity-user` で引く（`identity` は Docker の DNS が p7-internal のアドレスを返すため） | sample-mcp から、名前、p7-internal のアドレス（接続拒否）、p7-user のアドレス（経路なし）のいずれでも届かない。llm-gateway、egress-proxy からも届かない。workspace コンテナからは届く。Box の中からは Box が拒否する |
 | D15 | code-server を root 所有の起動ラッパーから起動し、起動のたびに利用者の設定へ `task.allowAutomaticTasks: off` を書く。この設定には VS Code の policy がないため、この方法で固定する。利用者の値が `off` なら、自動タスクは実行されず、許可の確認も出ない【確認済み：code-server 4.150.0 に同梱の VS Code のコード】 | `runOn: folderOpen` のタスクを置いたフォルダを IDE で開いても、確認は出ず、タスクは実行されなかった（利用者の確認と、実行の跡がないこと）。開発者がセッションの途中で設定を変えることは止めない（次の起動で `off` に戻る） |
+| D14 | ラッパー `box-claude` が起動のたびに、`.vscode` を作り、ワークスペースの中のすべての `.git` を列挙して、Box の `[filesystem] deny_write` に入れる。`.git` がファイルのとき（submodule など）は、指す先の gitdir と、その `.git` があるフォルダを入れる（ファイルは `deny_write` に書けないため）。ルートの `.git` がファイル（worktree）なら、そのファイルを `[filesystem] deny` に入れる | P8 の R5（`../p8/results/20261216T094247Z`）。仕込みは `package.json` の scripts 以外すべて書けず、Box の外で実行されなかった。エージェントの `git status`、`diff`、`log` は動き、add と commit は止まる。submodule の中のファイルは編集できない |
+| D19 | code-server の起動ラッパーが、利用者の設定に `git.autoRepositoryDetection: false` も書く | IDE を開いたとき、Git 拡張が開いたのは `/workspace` と submodule だけで、セッションの途中で作られた `newrepo` は開かず、仕込みは実行されなかった |
 | D16 | workspace コンテナに `no-new-privileges:true` を付け、イメージで setuid ビットを除く | `NoNewPrivs:1`、setuid のプログラム 0 個。P7-1〜P7-8 の自動試験はすべて合格した（P7-6 の `/exit` は 0.62 秒）。setgid のプログラムは 3 個残る |
 
 workspace コンテナを作り直すと、Box の保存領域が初期化され、組織の managed settings の承認画面が再び出る。開発者が画面で承認する。
 
-対策の後、`p7-run.sh` の P7-1〜P7-8 はすべて合格した（`20261216T060247Z`、P7-6 と P7-8 は `20261216T064143Z`）。D15 の確認は `./p7-manual.sh prepare-d15` と `collect-d15` で行う。
+対策の後、`p7-run.sh` の P7-1〜P7-8 はすべて合格した（`20261216T060247Z`、P7-6 と P7-8 は `20261216T064143Z`）。D14、D19 を反映した後も合格した（`20261216T094809Z`。P7-3、P7-5、P7-6 は mcp-gateway を作り直した後の `20261216T095142Z`。P7-6 の `/exit` は 0.52 秒、P7-8 の中央値は 3.16 秒）。P7-3 の正しい run トークンでの curl は、このとき上流が 429 を返した。同じ run トークンで Box の外から起動した Claude Code は応答した。D15 の確認は `./p7-manual.sh prepare-d15` と `collect-d15` で行う。

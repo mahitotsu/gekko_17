@@ -8,6 +8,13 @@
 #      a. 起動時にあるファイルを列挙して Box の [filesystem] deny に入れる（ワイルドカードは使えないため）
 #      b. 同じパターンで Box のポリシールール（secrets.dw）を作る（Box の Shell に効く。後から作られたファイルにも）
 #      c. 会話を起動するときは --disallowedTools "Read(//**/<パターン>)" を足す（Read ツールなどに効く。後から作られたファイルにも）
+#      d. Box の外で後から実行される仕掛けを置かせない（D14）。.vscode と、ワークスペースの中のすべての .git を書き込み禁止にする
+#         - .git がフォルダ: [filesystem] deny_write（フォルダしか書けない）
+#         - .git がファイル（submodule、worktree。中身は gitdir: <指し先>）: 指す先の gitdir を deny_write。ファイル自体も守る。
+#           書き換えて偽の gitdir に向けると、親での git status が仕込みを実行するため（P8）。ファイルは deny_write に書けないので、
+#           サブフォルダ（submodule など）ならそのフォルダを deny_write（中のファイルは編集できなくなるが、git の読み取りは動く）、
+#           ルートそのもの（worktree）ならファイルを [filesystem] deny（読み書きとも禁止。エージェントの git は使えなくなる）
+#         起動のたびに列挙する（ワイルドカードがないため）。セッションの途中で作られたリポジトリは D19 で扱う
 #   4. identity から run トークン（JWT。aud=llm-gateway と aud=mcp-gateway）をもらい、Box の中で Claude Code を起動する（P7）
 #      setup-token はこのコンテナにない（identity が持ち、llm-gateway が付ける）。ログインしていなければ起動しない（fail closed）
 set -euo pipefail
@@ -55,14 +62,34 @@ for p in "${patterns[@]}"; do
 done
 mapfile -t secrets < <(find "$root" \( -name node_modules -o -name .git \) -prune -o -type f \( "${name_args[@]}" \) -print | sort)
 
+# 3d. .vscode と .git（D14）
+mkdir -p "$root/.vscode"
+protect=("$root/.vscode"); gitfiles=()
+abs() { case $1 in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$2" "$1" ;; esac; }
+while IFS= read -r -d '' g; do
+  if [ -d "$g" ]; then protect+=("$g"); continue; fi
+  if [ "$(dirname "$g")" = "$root" ]; then gitfiles+=("$g"); else protect+=("$(dirname "$g")"); fi
+  d=$(sed -n 's/^gitdir: //p' "$g" | head -1); [ -n "$d" ] || continue
+  d=$(realpath -e "$(abs "$d" "$(dirname "$g")")" 2>/dev/null) || continue
+  [ -d "$d" ] && protect+=("$d")
+  c=$(cat "$d/commondir" 2>/dev/null) || continue
+  c=$(realpath -e "$(abs "$c" "$d")" 2>/dev/null) && [ -d "$c" ] && protect+=("$c")
+done < <(find "$root" -name node_modules -prune -o -name .git \( -type d -o -type f \) -print0 -prune)
+BOX_CLAUDE_DENY_WRITE=$(printf '%s\n' "${protect[@]}" | sort -u)
+BOX_CLAUDE_DENY_EXTRA=$(printf '%s\n' "${gitfiles[@]}" | sort -u)
+export BOX_CLAUDE_DENY_WRITE BOX_CLAUDE_DENY_EXTRA
+
 exec 9>"$PROFILE_TOML.lock"; flock 9
 # 3a. [filesystem] deny のブロックを書き換える
 python3 - "$PROFILE_TOML" "${secrets[@]}" <<'PY'
-import json, re, sys
+import json, os, re, sys
 path, secrets = sys.argv[1], sys.argv[2:]
+lines = lambda k: [l for l in os.environ.get(k, "").splitlines() if l]
+deny = sorted(set(secrets) | set(lines("BOX_CLAUDE_DENY_EXTRA")))
 s = open(path).read()
 block = ("# >>> box-claude: secrets (generated on each run) >>>\n[filesystem]\n"
-         f"deny = {json.dumps(secrets)}\n# <<< box-claude <<<\n")
+         f"deny = {json.dumps(deny)}\n"
+         f"deny_write = {json.dumps(lines('BOX_CLAUDE_DENY_WRITE'))}\n# <<< box-claude <<<\n")
 pat = re.compile(r"# >>> box-claude: secrets.*?# <<< box-claude <<<\n", re.S)
 s = pat.sub(block, s) if pat.search(s) else s.rstrip("\n") + "\n\n" + block
 open(path, "w").write(s)
@@ -101,7 +128,7 @@ BOX_LLM_TOKEN=$(printf '%s' "$rt" | python3 -c 'import json,sys;print(json.load(
 BOX_MCP_TOKEN=$(printf '%s' "$rt" | python3 -c 'import json,sys;print(json.load(sys.stdin)["mcp"])')
 export BOX_LLM_TOKEN BOX_MCP_TOKEN
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
-log "start root=$root secrets=${#secrets[@]} deny_tools=$conversation argc=$# stdin_tty=$([ -t 0 ] && echo yes || echo no)" \
+log "start root=$root secrets=${#secrets[@]} deny_write=${#protect[@]} git_files=${#gitfiles[@]} deny_tools=$conversation argc=$# stdin_tty=$([ -t 0 ] && echo yes || echo no)" \
     "run_token_expires_in=$(printf '%s' "$rt" | python3 -c 'import json,sys;print(json.load(sys.stdin)["llm_expires_in"])')" \
     "env_names=$(env | cut -d= -f1 | grep -E '^(CLAUDE|ANTHROPIC|MCP|ENABLE|VSCODE|DISABLE)' | sort | paste -sd, -)"
 cd "$root"

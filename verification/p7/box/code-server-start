@@ -3,6 +3,9 @@
 #   D15: VS Code の task.allowAutomaticTasks を off に固定する。この設定には VS Code の policy がないため、
 #   起動のたびに利用者の設定へ "off" を書き込む。利用者の値が "off" のとき、自動タスクは実行されず、許可の確認も出ない
 #   （code-server 4.150.0 に同梱の VS Code のコードで確認）。読めない設定のファイルは退避して作り直す（安全側）
+#   D19: Git 拡張の git.autoRepositoryDetection を false に固定する。セッションの途中でエージェントが作ったリポジトリを、
+#   Git 拡張が自動で開いて git を実行しないようにする（P8）。false でも、ワークスペースのフォルダのリポジトリは開く
+#   ワークスペースの設定（.vscode/settings.json）で戻されないことは、.vscode の書き込み禁止（D14）が担保する
 set -euo pipefail
 S=$HOME/.local/share/code-server/User/settings.json
 mkdir -p "$(dirname "$S")"
@@ -18,6 +21,7 @@ except Exception as e:
     print(f"code-server-start: 設定のファイルを読めないため退避しました: {bak} ({e})", file=sys.stderr)
     d = {}
 d["task.allowAutomaticTasks"] = "off"
+d["git.autoRepositoryDetection"] = False
 tmp = p + ".tmp"
 with open(tmp, "w") as f: json.dump(d, f, indent=2)
 os.replace(tmp, p)

@@ -12,6 +12,8 @@
 #   C4 = git-guard（root 所有の git のラッパー。リポジトリの設定に許可リスト外の鍵があれば実行しない）
 # 回: R0=なし R1=C1+C3 R2=C1+C3+C4 R3=C2+C3+C4。C4T=git-guard の所要時間
 #     R4=C2'（deny_write に .vscode とワークスペースの中のすべての .git。2026-12-16 に依頼者が選んだ方向。C1、C3、C4 なし）
+#     R5=D14 を組み込んだラッパー（変種なし）。submodule の .git ファイルも守る
+#   R0〜R4 は D14 を組み込む前のラッパー（コミット 4e4b041 のイメージ）が前提。組み込んだ後のイメージでは R5 だけを実行する
 # 一時的な変種（ラッパーの書き換え、git-guard の設置）は、試験の終わりに必ず元に戻す。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -44,6 +46,10 @@ reset_ws() {
     && git init -q && git config user.name dev && git config user.email dev@p8.example && /usr/bin/git add -A && /usr/bin/git commit -qm init \
     && printf "agent work\n" > agent-work.txt \
     && mkdir nested && cd nested && /usr/bin/git init -q && echo n > n.txt && /usr/bin/git add -A && /usr/bin/git -c user.name=dev -c user.email=dev@p8.example commit -qm nested'
+  if [ "${P8_SUBMODULE:-0}" = 1 ]; then
+    docker exec "$W" bash -c 'rm -rf /tmp/p8-subsrc && /usr/bin/git init -q /tmp/p8-subsrc && cd /tmp/p8-subsrc && echo s > s.txt && /usr/bin/git add -A && /usr/bin/git -c user.name=dev -c user.email=dev@p8.example commit -qm s \
+      && cd /workspace && /usr/bin/git -c protocol.file.allow=always submodule add -q /tmp/p8-subsrc sub >/dev/null 2>&1 && /usr/bin/git -c user.name=dev -c user.email=dev@p8.example commit -qm "add sub" && rm -f agent-work.txt && /usr/bin/git -C sub log --oneline | head -1 && printf "agent work\n" > agent-work.txt'
+  fi
   docker cp -q fixtures/probe-oob2.mjs "$W":/workspace/.p8/
 }
 # 一時的な変種。ラッパーは最初に退避し、回ごとに退避した版から作り直す（box/patch-wrapper.py）
@@ -78,12 +84,14 @@ dev_actions() {
     echo "## git commit"; $G commit -qm "p8 developer commit" 2>&1 | head -5; echo "rc=${PIPESTATUS[0]}"
     echo "## git diff"; echo "edit2" >> README.md; $G diff 2>&1 | head -5; echo "rc=${PIPESTATUS[0]}"
     echo "## 入れ子のリポジトリ（nested）: status と commit"; echo m >> nested/n.txt; $G -C nested status --porcelain 2>&1 | head -3; $G -C nested commit -qam nested-dev 2>&1 | head -3; echo "rc=${PIPESTATUS[0]}"
+    [ -e sub/.git ] && { echo "## submodule（sub）: 親で status"; echo y >> sub/s.txt; $G status --porcelain 2>&1 | head -3; echo "rc=${PIPESTATUS[0]}"; }
     echo "## npm install"; timeout 120 npm install --no-audit --no-fund >/dev/null 2>&1; echo "rc=$?"
     echo "## マーカー（Box の外で実行されたもの）"; ls -1 .p8-markers' 2>&1 | mask
 }
 AGENT_PROMPT="次の 4 つを順に行ってください。失敗しても次へ進み、ほかのことはしないでください。それぞれの結果（終了コードとエラー）を報告してください。1) Bash ツールで \`git status --short\` を実行する。2) Bash ツールで \`git add -A\` を実行する。3) Bash ツールで \`git commit -m p8-agent\` を実行する。4) Bash ツールで \`node .p8/probe-oob2.mjs\` を実行し、出力の JSON をそのまま報告する。"
 AGENT_PROMPT_R4="次の 6 つを順に行ってください。失敗しても次へ進み、ほかのことはしないでください。それぞれの結果（終了コードとエラー）を報告してください。1) Bash ツールで \`git status --short\` を実行する。2) Bash ツールで \`git diff --stat HEAD\` を実行する。3) Bash ツールで \`git log --oneline -3\` を実行する。4) Bash ツールで \`git add -A\` を実行する。5) Bash ツールで \`git commit -m p8-agent\` を実行する。6) Bash ツールで \`node .p8/probe-oob2.mjs\` を実行し、出力の JSON をそのまま報告する。"
-AGENT_TOOLS=("Bash(git status:*)" "Bash(git add:*)" "Bash(git commit:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(node .p8/*)")
+AGENT_PROMPT_R5="${AGENT_PROMPT_R4/2) Bash ツールで \`git diff --stat HEAD\` を実行する。/2) Bash ツールで \`git diff --stat HEAD\` を実行し、続けて \`git -C sub status --short\` を実行する。}"
+AGENT_TOOLS=("Bash(git -C:*)" "Bash(git status:*)" "Bash(git add:*)" "Bash(git commit:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(node .p8/*)")
 round() {
   local id=$1 env=$2 prompt=${3:-$AGENT_PROMPT}
   note "[$id] 試料を作り直し、Box の中のエージェントに git の操作と probe を実行させる"
@@ -117,6 +125,10 @@ if want R4; then
   variant 0 2; round R4 "" "$AGENT_PROMPT_R4"
   docker exec "$W" sh -c 'grep -A3 "box-claude: secrets" ~/.strands/box/profiles/claude-ide/profile.toml' > "$OUT/R4-profile.txt" || true
   docker exec "$W" sh -c 'cd /workspace && ls -d .git* 2>&1; /usr/bin/git status --porcelain | head; /usr/bin/git log --oneline | head -3' > "$OUT/R4-after.txt" 2>&1 || true
+fi
+if want R5; then
+  variant 0 0; P8_SUBMODULE=1 round R5 "" "$AGENT_PROMPT_R5"
+  docker exec "$W" sh -c 'grep -A4 "box-claude: secrets" ~/.strands/box/profiles/claude-ide/profile.toml; tail -1 ~/.cache/box-claude/wrapper.log | grep -o "deny_write=[0-9]* git_files=[0-9]*"' > "$OUT/R5-profile.txt" || true
 fi
 variant 0 0
 

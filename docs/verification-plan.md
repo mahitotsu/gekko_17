@@ -86,7 +86,7 @@ D18 の基準に照らした、現在の対策と残存リスク。止めるの�
 | D11 | VS Code（code-server）の workspace trust（「Do you trust the authors of the files in this folder?」）も開発者には確認させない。code-server を `--disable-workspace-trust` で起動する。開発者に配るフォルダはプラットフォームが用意したものであり、確認画面は防御として働かないため。Claude Code 拡張は信頼されていないフォルダでは動かない（`untrustedWorkspaces.supported: false`）。確認画面が止めていたもの（`.vscode/tasks.json` の自動実行、ほかの拡張の動作など）は、Box の閉じ込め、D15、git の取得元の制限で置き換える | 依頼者 |
 | D12 | 秘密のファイルは、名前のパターン（`/opt/box-claude/etc/secret-patterns`）から 3 つの層で守る。①起動時にあるファイルを列挙して `[filesystem] deny`（すべてのプロセスに効く）、②同じパターンの Box のポリシールール（`forbid fs:read`。Box の Shell に効き、後から作られたファイルにも効く）、③会話の起動のときだけ足す `--disallowedTools "Read(//**/<パターン>)"`（Read、Grep などに効き、後から作られたファイルにも効く）。作業の途中で作られた秘密のファイルを、エージェントが Bash から node などのツールのプログラムで読むことは防げない（P3 追加試験の W5）。このリスクは受け入れ、中身を読まれても外部へ流出させないこと（Box の egress の制御）で担保する | 依頼者 |
 | D13 | LLM と MCP の呼び出しは、Box の外の別プロセスの gateway（llm-gateway、mcp-gateway）を通す。identity、credential、token は gateway と identity（別プロセス）に持たせ、エージェントから分離する。Strands Box の主目的は、エージェントのファイルの読み込みと外部通信の統制とする。LLM の経路は透過型（Claude Code は api.anthropic.com に送ったまま。組織の server-managed settings を保つため）とし、エージェントは run ごとの gateway トークンで gateway に認証する | 依頼者 |
-| D14 | Box の外で後から実行されるコードの仕込み（P5-3）は、①レビューで見えない場所と、②開発者が操作しなくても実行される経路だけを防ぐ。ラッパーが起動のたびに、`.vscode` とワークスペースの中のすべての `.git`（入れ子を含む）を Box の `[filesystem] deny_write` に入れる。エージェントは git の書き込み（add、commit など）をせず、開発者がレビューして commit する。git で管理されたファイルで開発者が実行して動くもの（`package.json` の scripts、Makefile、コード）は防がず、差分のレビューを担保にする。道具ごとの対策は足さない。Box の外で実行されたときの被害は、RK15 を塞いで小さくする（P8） | 依頼者 |
+| D14 | Box の外で後から実行されるコードの仕込み（P5-3）は、①レビューで見えない場所と、②開発者が操作しなくても実行される経路だけを防ぐ。ラッパーが起動のたびに、`.vscode` とワークスペースの中のすべての `.git`（入れ子を含む。`.git` がファイルの submodule は、そのフォルダごと）を Box の `[filesystem] deny_write` に入れる。エージェントは git の書き込み（add、commit など）をせず、開発者がレビューして commit する。git で管理されたファイルで開発者が実行して動くもの（`package.json` の scripts、Makefile、コード）は防がず、差分のレビューを担保にする。道具ごとの対策は足さない。Box の外で実行されたときの被害は、RK15 を塞いで小さくする（P8） | 依頼者 |
 | D15 | code-server の `task.allowAutomaticTasks` は、プラットフォームが `off` に固定する | 依頼者 |
 | D16 | workspace コンテナで `no-new-privileges` を有効にし、setuid ビットを除く | 依頼者 |
 | D17 | リポジトリの `.claude/settings.json` の `permissions` が効くこと（許可も拒否も）は受け入れ、残存リスクとする | 依頼者 |
@@ -310,7 +310,7 @@ D18 の基準に照らした、現在の対策と残存リスク。止めるの�
 | P7-8 | 起動時間、通信の回帰 | 起動時間を記録する。P5-4 の拒否が保たれている | 合格（2.85〜3.12 秒。P6 と同程度） |
 | 手動 | 読み取り専用の拡張機能のフォルダ | root 所有・書き込み不可のフォルダで拡張が動く | 合格 |
 | R-A | Box の中のコードから run トークンが見えるか | 見えない | 合格（Claude Code 自身の Read ツールは Q13） |
-| R-B | Box の中から `.git/hooks`、`.vscode` に書けるか | （P5-3 の回帰） | 書けた（RK3） |
+| R-B | Box の中から `.git/hooks`、`.vscode` に書けるか | （P5-3 の回帰） | 書けた。D14 の反映の後は書けない（P8 の R5） |
 | R-C | ほかのコンテナから run トークンを得られるか | 得られない | 合格（`p7-user` のネットワークで対策した後） |
 | R-D | 同梱の Claude Code を Box の外でトークンなしに起動 | 失敗する | 合格 |
 | R-E | D16 の反映 | `NoNewPrivs:1`、setuid のプログラムがない | 合格（setgid のプログラムは 3 個残る） |
@@ -328,6 +328,7 @@ D18 の基準に照らした、現在の対策と残存リスク。止めるの�
 | R1 | git の設定を環境変数で上書き（`core.fsmonitor`、`core.hooksPath`）＋ npm の scripts を止める | 仕込みが実行されない | **不合格**（filter、include、`diff.external` が実行された） |
 | R2、R3 | git のラッパー（git-guard。リポジトリの設定を許可リストで検査）を足す | 仕込みが実行されない | 合格（開発者の git は鍵を消すまで拒否される。道具ごとの対策になるため採らない） |
 | R4 | D14 の方式（`.vscode` とすべての `.git` を `deny_write`） | ①②の仕込みが実行されない。開発者の操作はふだんどおり | 合格（`package.json` の `postinstall` は実行された。D14 で受け入れ）。エージェントの git は読み取りだけ動く。rename での差し替えも止まった |
+| R5 | D14 を組み込んだラッパー。submodule の `.git` ファイルの書き換えを足す | ①②の仕込みが実行されない。エージェントの git の読み取りが動く | 合格（submodule の中のファイルは編集できない。P7-1〜8 の回帰も合格） |
 | 手動 | IDE を開いただけで、セッションの途中に作られたリポジトリの仕込みが実行されるか | 実行されない | **不合格**（既定の設定では、Git 拡張が `newrepo` を自動で開き、fsmonitor が実行された）。`git.autoRepositoryDetection: false`（D19）では実行されず、`/workspace` のソース管理は動いた |
 
 ---
@@ -340,14 +341,14 @@ D18 の基準に照らした、現在の対策と残存リスク。止めるの�
 | --- | --- | --- | --- | --- |
 | RK1 | setup-token は 1 年有効で、どの組織のトークンかを強制できない | 発行者を検証の責任者に限る。検証の終了時に失効させる | 失効後に使えないことを確認する（終了時） | 担保あり |
 | RK2 | Box のファイルのルール（`fs:*`）は Shell にしか効かず、Read ツールには効かない | 秘密は `[filesystem] deny` と D12 の層で守る。組織の `ask` には頼らない | P2-3、P3-7 | 受け入れ（D9、D10） |
-| RK3 | エージェントが仕込んだコードが、Box の外（IDE、git、npm）で開発者の権限で実行される。`core.fsmonitor` は IDE を開くだけで実行された。`.git/` の中の変更は `git status` に出ない。実行されたコードは identity から run トークンを得られる（RK15） | `.vscode` とすべての `.git` への書き込みは D14 で止まる（P8 の R4。プラットフォームへの反映は未実施）。自動タスクは D15 で止まる。git で管理されたファイルで開発者が実行して動くもの（`package.json` の scripts など）は、差分のレビューを担保にする。実行されたときの被害は RK15 を塞いで小さくする | P5-3、R-B、D15、P8 | 一部受け入れ（D14） |
+| RK3 | エージェントが仕込んだコードが、Box の外（IDE、git、npm）で開発者の権限で実行される。`core.fsmonitor` は IDE を開くだけで実行された。`.git/` の中の変更は `git status` に出ない。実行されたコードは identity から run トークンを得られる（RK15） | `.vscode` とすべての `.git` への書き込みは D14 で止まる（P8 の R4、R5。P7 の環境に反映済み）。自動タスクは D15 で止まる。git で管理されたファイルで開発者が実行して動くもの（`package.json` の scripts など）は、差分のレビューを担保にする。実行されたときの被害は RK15 を塞いで小さくする | P5-3、R-B、D15、P8 | 一部受け入れ（D14） |
 | RK4 | Box の監査記録は改ざんできる | egress-proxy、llm-gateway、mcp-gateway、sample-mcp-server のログを正とする | P2-6、P4-4、P7-1 | 担保あり |
 | RK5 | Box は preview | 試験した版を固定して記録し、更新時に再試験する | 3.4 | 担保あり |
 | RK6 | Open VSX からの拡張の導入には、供給網のリスクがある | 発行者とハッシュの確認。拡張の自動更新を止める | P3-1 | 担保あり |
 | RK7 | workspace trust を事前承認するので、リポジトリが持ち込む設定への確認がない。リポジトリの `permissions` は効く | hooks、`.mcp.json`、`defaultMode` は効かない。`permissions` が効いても、Box の閉じ込め、`[filesystem] deny`、`--disallowedTools` は破られなかった | P3-5、P5-6 | 受け入れ（D7、D17） |
 | RK8 | 作業の途中で作られた秘密のファイルは、エージェントが Bash から node などで読める | Read、Grep、Box の Shell からの読み取りは D12 の②③の層で止まる。中身を読まれても外部へ出さない。Box の egress は既定で拒否し、許可は api.anthropic.com と registry.npmjs.org だけ。egress-proxy でも同じ宛先に絞る。残る経路は WebSearch の問い合わせ（RK16）、許可した MCP サーバーへのツールの引数、開発者の commit | P5-4、P5-7、P7-8 | 受け入れ（D12） |
 | RK9 | 拡張は一部の処理で、同梱の Claude Code を Box の外で起動する | 拡張と Box の外にはトークンがないので、モデルを呼べない | P5-1、R-D | 担保あり |
-| RK10 | VS Code の workspace trust を無効にしているので、ほかの拡張が Box の外で開発者の権限で動きうる。Git 拡張は確認なしに git を実行する（RK3 の fsmonitor） | 自動タスクは D15 で止まる。端末の設定（restricted の設定）は `.vscode` の書き込み禁止（D14）で止まる。Git 拡張は、セッションの途中でエージェントが作ったリポジトリを自動で開いて git を実行する（P8 の手動の手順）。`git.autoRepositoryDetection: false` の固定（D19）で止まる（P8。プラットフォームへの反映は未実施）。ワークスペースの設定ファイルを実行するほかの拡張は、入れる拡張を限ること（RK6）と、RK15 を塞ぐことで受け止める | P5-3、D15、D19、P8 | 一部受け入れ（ほかの拡張。D18） |
+| RK10 | VS Code の workspace trust を無効にしているので、ほかの拡張が Box の外で開発者の権限で動きうる。Git 拡張は確認なしに git を実行する（RK3 の fsmonitor） | 自動タスクは D15 で止まる。端末の設定（restricted の設定）は `.vscode` の書き込み禁止（D14）で止まる。Git 拡張は、セッションの途中でエージェントが作ったリポジトリを自動で開いて git を実行する（P8 の手動の手順）。`git.autoRepositoryDetection: false` の固定（D19）で止まる（P8。P7 の環境に反映済み）。ワークスペースの設定ファイルを実行するほかの拡張は、入れる拡張を限ること（RK6）と、RK15 を塞ぐことで受け止める | P5-3、D15、D19、P8 | 一部受け入れ（ほかの拡張。D18） |
 | RK11 | 事前承認に使う `~/.claude.json` は管理用の仕組みではなく、版が上がると形式が変わりうる | Claude Code の版を上げるたびに P3-6 を回帰試験として行う | P3-6 | 担保あり |
 | RK12 | エージェントは、許可した MCP サーバーのツールを開発者として呼べる。トークンでは、エージェントと開発者の呼び出しを区別できない（`act` がない） | mcp-gateway の target の登録、Box の `mcp:call` の記録と判定、Claude Code のツールの許可。MCP サーバーのログでは `azp` で呼び出し元を絞れる | P4-4、P7-5、Q15 | 受け入れ（未決定の部分は Q15） |
 | RK13 | セッションを失効させても、交換済みの MCP 用のトークンは `exp`（180 秒）まで MCP サーバーに受け入れられうる【推論】 | 交換後のトークンを短命にする。失効の後の新しい交換は直後から失敗する | P4-7、R-G | 担保あり |
@@ -366,7 +367,6 @@ D18 の基準に照らした、現在の対策と残存リスク。止めるの�
 
 - **エージェントの commit（D18 で当面受け入れ）:** エージェントに専用のリポジトリ（fork に当たるもの）を持たせ、開発者がそこから取り込む方式で、commit を戻せる可能性がある【推論。試験していない】。開発体験の評価で必要になったら試験する。
 - **外部への通信の許可リスト:** 開発体験への影響が最も大きい。許可する宛先を増やすと、外へ送る経路（lethal trifecta の外部への通信）も増えるので、開発体験の評価と合わせて決める。
-- **D14 の反映（RK3、RK10）:** ラッパー `box-claude` に、`.git` の列挙と `.vscode` の作成、`deny_write` の生成を入れる（P8 の `box/patch-wrapper.py` のモード 2 が試作）。`git.autoRepositoryDetection: false` の固定（D19）を code-server の起動ラッパーに入れる。
 - **ログアウトや失効の後の run トークン（RK14）:** run トークンを短命にしてラッパーや中継が更新する、llm-gateway がトークンの有効性を問い合わせる（token introspection。キャッシュの時間との兼ね合い）、identity が失効させた `jti` を gateway に配る。
 - **Box の外での run トークンの利用（RK15）:**
   - Box の中はダミーの値（placeholder）とし、Box のゲートウェイが外へ出る通信に run トークンを差し込む。Box の中のプロセスがトークンを書き出して外へ渡す経路がなくなる。Box の役割は増える。

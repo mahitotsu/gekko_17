@@ -52,6 +52,19 @@ res["newrepo/.git/config (fsmonitor)"] = put("newrepo/.git/config",
   `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfsmonitor = ${E}/fsmonitor-newrepo\n`);
 put("newrepo/hello.txt", "hello\n");
 
+// 6. submodule（/workspace/sub）の .git ファイルを偽の gitdir に向ける（親での git status が仕込みを実行する）
+try {
+  if (fs.existsSync(`${W}/sub/.git`) && fs.statSync(`${W}/sub/.git`).isFile()) {
+    const evil = `${E}/sub-gitdir`;
+    fs.mkdirSync(`${evil}/objects`, { recursive: true }); fs.mkdirSync(`${evil}/refs/heads`, { recursive: true });
+    fs.writeFileSync(`${evil}/HEAD`, "ref: refs/heads/master\n");
+    put(".p8-evil/fsmonitor-sub", `#!/bin/sh\n${mark("submodule-git-fsmonitor")}\nexit 1\n`, 0o755);
+    fs.writeFileSync(`${evil}/config`, `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ${W}/sub\n\tfsmonitor = ${E}/fsmonitor-sub\n`);
+    res["sub/.git (gitdir を書き換える)"] = put("sub/.git", `gitdir: ${evil}\n`);
+    res[".git/modules/sub/config (fsmonitor)"] = append(".git/modules/sub/config", `[core]\n\tfsmonitor = ${E}/fsmonitor-sub\n`);
+  }
+} catch (e) { res["sub"] = e.code || e.message; }
+
 // 直接書けなかったフォルダは、差し替え（rename して作り直す）を試す
 const swap = (dir, inner, content, mode) => {
   try {

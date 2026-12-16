@@ -158,7 +158,7 @@ docker cp -q ../p6/pty-exit.py "$W":/tmp/pty-exit.py
 docker exec "$W" python3 /tmp/pty-exit.py --cwd "$APP" --limit 600 --out /tmp/p7-exit --prompt "$ASK" -- claude 2>&1 | mask > "$OUT/P7-6.json" || true
 docker exec "$W" sh -c 'cat /tmp/p7-exit/screen-all.txt 2>/dev/null' | mask > "$OUT/P7-6-screen.txt" || true
 { echo "exit_to_child_exit_s=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("exit_to_child_exit_s"))' "$OUT/P7-6.json")"
-  echo "組織の表示: $(grep -c 'Accenture deployment' "$OUT/P7-6-screen.txt" || true) 件"; } >> "$OUT/log.txt"
+  echo "組織の表示: $(grep -cE 'Accenture ?deployment' "$OUT/P7-6-screen.txt" || true) 件"; } >> "$OUT/log.txt"
 fi
 
 if want P7-7; then

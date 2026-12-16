@@ -3,7 +3,8 @@
 #   - 私設 CA（llm-gateway の api.anthropic.com 証明書の発行元）を、システムの信頼ストアに入れる（Box の上流の TLS の検証に使われる。P7 の F1）
 #   - ラッパーは identity から run トークンをもらう。box-login で identity にログインする（mcp-login は box-login への別名）
 #   - Box の profile: @box/claude-subscription を外し、トークンなしの route で api.anthropic.com を許可する
-#   - D15: code-server を起動ラッパー（task.allowAutomaticTasks を off に固定）で起動する。D16: setuid ビットを除く
+#   - D15、D19: code-server を起動ラッパー（task.allowAutomaticTasks を off、git.autoRepositoryDetection を false に固定）で起動する。D16: setuid ビットを除く
+#   - D14: ラッパーが .vscode とワークスペースの中のすべての .git を書き込み禁止にする
 FROM box-p4-ide:0.1
 USER root
 COPY ca/out/ca.crt /usr/local/share/ca-certificates/p7-ca.crt
