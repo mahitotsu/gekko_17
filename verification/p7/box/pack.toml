@@ -1,0 +1,44 @@
+# プラットフォームの Agent pack: @box/claude を拡張し、Claude Code の前に MCP の中継を立てる（P4）
+[pack]
+name = "box-claude-ide"
+version = 1
+kind = "agent"
+extend = ["@box/claude"]
+
+[run]
+command = [
+    "${{ inputs.launcher.node }}",
+    "/opt/box-claude/lib/agent-launch.js",
+    "${{ inputs.claude.path }}",
+    "--append-system-prompt-file",
+    "${{ home }}/.strands/box/packages/0.4.1-x86_64-unknown-linux-gnu/resources/packs/claude/box.md",
+    "--append-system-prompt",
+    "This run's box profile is the folder ${{ profile }}, and its file is ${{ profile.file }}.",
+    { slot = "agent-args" },
+]
+
+[inputs.launcher.node]
+description = "Node.js for the MCP relay that starts before Claude Code."
+type = "program"
+program = "node"
+search = [{ env = "PATH" }]
+
+[filesystem]
+read_file = ["/opt/box-claude/lib/agent-launch.js"]
+exec = ["${{ inputs.claude.path }}"]
+
+# Box の外の MCP hub（コンテナの 127.0.0.1:9100）への宛先は、プロファイルの [mcp.sample] で宣言する。
+# MCP サーバーとして宣言すると、Box はツールの呼び出しごとに mcp:call を判定し、記録する（pack では type を宣言できない）。
+
+# 起動役に渡す Claude Code の実体を、イメージで固定した版のパスに限る（Box は、コマンドの 2 番目以降に入る値に制約を求める）
+[inputs.claude.path]
+type = "program"
+program = "claude"
+pattern = '^/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude\.exe$'
+
+# P7: run トークン（identity が発行する JWT）を、ラッパーの環境変数から渡す。Box の資格情報の機能（route の secret）は使わない
+#   CLAUDE_CODE_OAUTH_TOKEN: aud=llm-gateway。Claude Code が api.anthropic.com（= llm-gateway）への要求に付ける
+#   BOX_MCP_TOKEN: aud=mcp-gateway。MCP の中継（agent-launch.js）が付ける
+[env]
+CLAUDE_CODE_OAUTH_TOKEN = { from = "env:BOX_LLM_TOKEN" }
+BOX_MCP_TOKEN = { from = "env:BOX_MCP_TOKEN" }

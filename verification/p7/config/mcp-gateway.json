@@ -1,0 +1,24 @@
+{
+  "_comment": "mcp-gateway の設定。AgentCore Gateway に MCP server target を登録したときの構造に合わせる（P7）",
+  "inbound": {
+    "type": "CUSTOM_JWT",
+    "discoveryUrl": "http://keycloak:8080/realms/p4/.well-known/openid-configuration",
+    "allowedAudience": [
+      "mcp-gateway"
+    ]
+  },
+  "targets": [
+    {
+      "name": "sample",
+      "type": "mcpServer",
+      "endpoint": "http://sample-mcp:8000",
+      "outbound": {
+        "type": "OAUTH",
+        "credentialProvider": "sample-mcp-obo",
+        "grantType": "TOKEN_EXCHANGE"
+      },
+      "serverInitiatedStream": false,
+      "_comment_serverInitiatedStream": "false: GET（サーバーからの SSE ストリーム）に 405 を返す。Box はエージェントが終わっても、開いたままのストリームの応答が終わるまで box run を終えないため（P6-4、P7）。代わりにサーバーからの通知は届かない"
+    }
+  ]
+}

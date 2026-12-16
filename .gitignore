@@ -15,3 +15,5 @@ verification/*/results/
 
 # 検証の対象外（GitHub Copilot のエージェント向けの hook。手元にだけ置く）
 .github/hooks/
+verification/p7/workspace/
+verification/p7/ca/out/

@@ -1,0 +1,163 @@
+# P7: LLM 用と MCP 用の gateway、identity を Box の外の別プロセスに分けた構成（計画: PLAN.md）
+#   - identity（AgentCore Identity 相当）: setup-token、Keycloak の client の秘密、開発者の subject token を持つ唯一のプロセス
+#   - llm-gateway（AgentCore Gateway + inference target 相当）: ide の DNS が api.anthropic.com をここに向ける（透過型）
+#   - mcp-gateway（AgentCore Gateway + MCP target 相当）: ide とネットワークを共有するサイドカー（127.0.0.1:9100）
+#   - Box は、ファイルの読み込みと外部通信の統制だけを担う（トークンを差し込まない）
+# P5 と同じポート（8081、8443）を使うので、P5 を止めてから起動する。
+name: p7
+x-services-image: &svc
+  image: box-p7-services:0.1
+  build: ./services
+  restart: unless-stopped
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: box-p7-keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin-p4-pass      # 検証専用のダミー
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_PORT: "8080"
+    volumes:
+      - ./keycloak/realm-p7.json:/opt/keycloak/data/import/realm-p7.json:ro
+      - ./keycloak/init.sh:/opt/p7/init.sh:ro
+    networks: [p7-internal, p7-external]
+    ports:
+      - "127.0.0.1:8081:8080"
+
+  sample-mcp:
+    image: box-p4-sample-mcp:0.1
+    build: ../p4/sample-mcp
+    container_name: box-p7-sample-mcp
+    environment:
+      P4_ISSUER: http://localhost:8081/realms/p4
+      P4_JWKS_URL: http://keycloak:8080/realms/p4/protocol/openid-connect/certs
+      P4_AUDIENCE: sample-mcp
+      P4_ALLOWED_AZP: mcp-gateway                     # P7: 上流向けの token は mcp-gateway が交換して得る
+    networks: [p7-internal]
+
+  identity:
+    <<: *svc
+    container_name: box-p7-identity
+    command: ["python", "-u", "identity.py"]
+    user: "1000:1000"                                 # setup-token のファイル（dev の 0600）を読むため
+    environment:
+      P7_IDENTITY_CONFIG: /config/identity.json
+      P7_WS_CLIENT_SECRET: ws-alice-p4-secret         # 検証専用のダミー
+      P7_MCP_GATEWAY_CLIENT_SECRET: mcp-gateway-p7-secret
+      P7_WORKLOAD_KEY_LLM: p7-workload-key-llm        # 検証専用のダミー（本番は workload identity）
+      P7_WORKLOAD_KEY_MCP: p7-workload-key-mcp
+    volumes:
+      - ./config/identity.json:/config/identity.json:ro
+      - box-claude-token:/run/box-claude:ro
+    networks:
+      p7-internal: { ipv4_address: 10.207.5.13 }
+    depends_on: [keycloak]
+
+  llm-gateway:
+    <<: *svc
+    container_name: box-p7-llm-gateway
+    command: ["python", "-u", "llm_gateway.py"]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"       # nobody で 443 を待ち受けるため
+    environment:
+      P7_LLM_GATEWAY_CONFIG: /config/llm-gateway.json
+      P7_IDENTITY_URL: http://identity:9200
+      P7_WORKLOAD_KEY: p7-workload-key-llm
+      P7_TLS_CERT: /certs/llm.crt
+      P7_TLS_KEY: /certs/llm.key
+    volumes:
+      - ./config/llm-gateway.json:/config/llm-gateway.json:ro
+      - ./ca/out:/certs:ro
+    extra_hosts:
+      - "api.anthropic.com:10.207.5.10"               # 本物の api.anthropic.com へは egress-proxy を通す
+    networks:
+      p7-internal: { ipv4_address: 10.207.5.12 }
+    depends_on: [identity, keycloak]
+
+  ide:
+    image: box-p7-ide:0.1
+    build:
+      context: .
+      dockerfile: box/Dockerfile.ide
+    container_name: box-p7
+    security_opt:
+      - seccomp=../p0/seccomp/box.json
+    volumes:
+      - ./workspace:/workspace                        # setup-token のボリュームは付けない（D6 の変更）
+    networks: [p7-internal]
+    dns: [10.207.5.11]
+
+  mcp-gateway:
+    <<: *svc
+    container_name: box-p7-mcp-gateway
+    command: ["python", "-u", "mcp_gateway.py"]
+    network_mode: "service:ide"
+    environment:
+      P7_MCP_GATEWAY_CONFIG: /config/mcp-gateway.json
+      P7_IDENTITY_URL: http://identity:9200
+      P7_WORKLOAD_KEY: p7-workload-key-mcp
+    volumes:
+      - ./config/mcp-gateway.json:/config/mcp-gateway.json:ro
+    depends_on: [ide, identity]
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
+    container_name: box-p7-oauth2-proxy
+    depends_on: [ide, keycloak]
+    command:
+      - --provider=oidc
+      - --client-id=ide
+      - --client-secret=ide-p4-secret                # 検証専用のダミー
+      - --oidc-issuer-url=http://localhost:8081/realms/p4
+      - --skip-oidc-discovery
+      - --login-url=http://localhost:8081/realms/p4/protocol/openid-connect/auth
+      - --redeem-url=http://keycloak:8080/realms/p4/protocol/openid-connect/token
+      - --oidc-jwks-url=http://keycloak:8080/realms/p4/protocol/openid-connect/certs
+      - --profile-url=http://keycloak:8080/realms/p4/protocol/openid-connect/userinfo
+      - --redirect-url=http://localhost:8443/oauth2/callback
+      - --scope=openid email profile
+      - --code-challenge-method=S256
+      - --upstream=http://ide:8080
+      - --http-address=0.0.0.0:4180
+      - --cookie-secret=sTe4Sm08V8KPj_2ZE1F_z5566_ilh65pvz8upa5z-GY=         # 検証専用
+      - --cookie-secure=false
+      - --authenticated-emails-file=/etc/oauth2-proxy/emails
+      - --skip-provider-button=true
+    volumes:
+      - ../p4/oauth2-proxy/emails:/etc/oauth2-proxy/emails:ro
+    networks: [p7-internal, p7-external]
+    ports:
+      - "127.0.0.1:8443:4180"
+
+  egress-proxy:
+    image: nginx:1.29-alpine
+    container_name: box-p7-egress
+    volumes:
+      - ./egress/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      p7-internal: { ipv4_address: 10.207.5.10 }
+      p7-external: {}
+
+  dns:
+    image: box-p5-dns:0.1
+    container_name: box-p7-dns
+    volumes:
+      - ./dns/dnsmasq.conf:/etc/dnsmasq.d/p5.conf:ro   # イメージ（P5）が読む名前
+    networks:
+      p7-internal: { ipv4_address: 10.207.5.11 }
+
+networks:
+  p7-internal:
+    internal: true
+    ipam:
+      config: [{ subnet: 10.207.5.0/24 }]
+  p7-external: {}
+
+volumes:
+  box-claude-token:
+    external: true
+    name: p3_box-claude-token

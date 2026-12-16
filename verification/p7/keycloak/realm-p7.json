@@ -1,0 +1,130 @@
+{
+  "realm": "p4",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 300,
+  "oauth2DeviceCodeLifespan": 600,
+  "oauth2DevicePollingInterval": 5,
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@p4.example",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Dev",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "alice-p4-pass",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@p4.example",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Other",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "bob-p4-pass",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "ide",
+      "name": "IDE entrance (oauth2-proxy)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "ide-p4-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8443/oauth2/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:8443"
+      ],
+      "protocolMappers": [
+        {
+          "name": "aud-ide",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "ide",
+            "access.token.claim": "true",
+            "id.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "ws-alice",
+      "name": "Workspace of alice (MCP hub)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "ws-alice-p4-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true",
+        "standard.token.exchange.enabled": "true",
+        "access.token.lifespan": "36000"
+      }
+    },
+    {
+      "clientId": "sample-mcp",
+      "name": "Sample MCP server (resource server)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "sample-mcp-unused",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "other-api",
+      "name": "Another API (for the wrong-audience test)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "other-api-unused",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "llm-gateway",
+      "name": "llm-gateway",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "llm-gateway-p7-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "mcp-gateway",
+      "name": "mcp-gateway",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "mcp-gateway-p7-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "standard.token.exchange.enabled": "true",
+        "access.token.lifespan": "180"
+      }
+    }
+  ],
+  "ssoSessionIdleTimeout": 36000,
+  "ssoSessionMaxLifespan": 36000
+}

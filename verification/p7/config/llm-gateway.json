@@ -1,0 +1,40 @@
+{
+  "_comment": "llm-gateway の設定。AgentCore Gateway に inbound authorizer と target を登録したときの構造に合わせる（P7）",
+  "inbound": {
+    "type": "CUSTOM_JWT",
+    "discoveryUrl": "http://keycloak:8080/realms/p4/.well-known/openid-configuration",
+    "allowedAudience": ["llm-gateway"]
+  },
+  "targets": [
+    {
+      "name": "anthropic-messages",
+      "type": "inference",
+      "connector": "anthropic",
+      "endpoint": "https://api.anthropic.com",
+      "operations": ["/v1/messages", "/v1/messages/count_tokens", "/v1/models"],
+      "modelPatterns": ["claude-*"],
+      "outbound": {
+        "type": "API_KEY",
+        "credentialProvider": "anthropic-setup-token",
+        "credentialLocation": "HEADER",
+        "credentialParameterName": "Authorization",
+        "credentialPrefix": "Bearer "
+      }
+    },
+    {
+      "_comment": "Claude Code が使う Anthropic の API（組織の設定の取得、bootstrap、テレメトリーなど）。inference target の範囲外なので HTTP target として登録する（透過型のための追加）",
+      "name": "anthropic-claude-code-api",
+      "type": "http",
+      "endpoint": "https://api.anthropic.com",
+      "pathPrefixes": ["/api/"],
+      "unauthenticatedPaths": ["/api/directory/server-urls", "/api/event_logging/", "/api/web/domain_info", "/api/hello"],
+      "outbound": {
+        "type": "API_KEY",
+        "credentialProvider": "anthropic-setup-token",
+        "credentialLocation": "HEADER",
+        "credentialParameterName": "Authorization",
+        "credentialPrefix": "Bearer "
+      }
+    }
+  ]
+}

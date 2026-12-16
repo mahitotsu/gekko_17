@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# identity に開発者としてログインする（device authorization grant）。IDE の端末で、Claude Code を使う前に 1 日 1 回実行する（P7）。
+#   box-login            ログインを始め、表示された URL をブラウザで開いて承認する
+#   box-login --status   状態を表示する
+#   box-login --logout   ログアウトする
+# 開発者のトークン（subject token）は identity（別のコンテナ）のメモリにだけ置かれ、この端末にも Box の中にも渡らない。
+# Claude Code の起動時に、ラッパーが identity から run トークン（JWT、寿命 10 時間）をもらう。
+set -euo pipefail
+A=${BOX_IDENTITY_URL:-http://identity:9201}
+case "${1:-}" in
+  --status) curl -fsS "$A/status"; echo; exit ;;
+  --logout) curl -fsS -X POST "$A/logout"; echo; exit ;;
+esac
+r=$(curl -fsS -X POST "$A/login")
+url=$(printf '%s' "$r" | python3 -c 'import json,sys;print(json.load(sys.stdin)["verification_uri_complete"])')
+code=$(printf '%s' "$r" | python3 -c 'import json,sys;print(json.load(sys.stdin)["user_code"])')
+echo "ブラウザで次の URL を開き、コード $code を確かめて承認してください:"
+echo "  $url"
+for _ in $(seq 1 120); do
+  s=$(curl -fsS "$A/status")
+  st=$(printf '%s' "$s" | python3 -c 'import json,sys;print(json.load(sys.stdin)["status"])')
+  [ "$st" = pending ] || { echo "$s"; [ "$st" = logged_in ]; exit; }
+  sleep 3
+done
+echo "時間切れです。"; exit 1

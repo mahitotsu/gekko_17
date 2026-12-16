@@ -1,0 +1,27 @@
+{
+  "_comment": "identity の設定。AgentCore Identity の credential provider、workload identity、利用者の連携に合わせる（P7）。秘密の値はここに書かず、環境変数とファイルから読む",
+  "userFederation": {
+    "issuer": "http://keycloak:8080/realms/p4",
+    "clientId": "ws-alice",
+    "clientSecretEnv": "P7_WS_CLIENT_SECRET",
+    "workspaceOwner": "alice",
+    "runTokenAudiences": {"llm": {"audience": "llm-gateway", "scope": "llm-gateway-aud"}, "mcp": {"audience": "mcp-gateway", "scope": "mcp-gateway-aud"}}
+  },
+  "apiKeyProviders": {
+    "anthropic-setup-token": {"file": "/run/box-claude/token"}
+  },
+  "oauth2Providers": {
+    "sample-mcp-obo": {
+      "issuer": "http://keycloak:8080/realms/p4",
+      "clientId": "mcp-gateway",
+      "clientSecretEnv": "P7_MCP_GATEWAY_CLIENT_SECRET",
+      "flow": "ON_BEHALF_OF_TOKEN_EXCHANGE",
+      "audience": "sample-mcp",
+      "scope": "sample-mcp-aud"
+    }
+  },
+  "workloads": {
+    "llm-gateway": {"keyEnv": "P7_WORKLOAD_KEY_LLM", "allowedProviders": ["anthropic-setup-token"]},
+    "mcp-gateway": {"keyEnv": "P7_WORKLOAD_KEY_MCP", "allowedProviders": ["sample-mcp-obo"]}
+  }
+}

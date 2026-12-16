@@ -76,6 +76,38 @@
 - D8 は廃止する（`inject = "always"` を使わなくなるため）。
 - D5 を拡張する: MCP の交換済みトークンは引き続き AI から見えない。AI が持つのは run トークンだけ。
 
+## 実現性の試験の結果（2026-12-16）と計画の変更
+
+方針（2026-12-16、利用者）: Box でできることでも、Box の外に解決策があればそちらに回す（Box の設定の複雑化と、変更時の影響確認の負荷を避ける）。
+
+| ID | 結果 | 確度 |
+| --- | --- | --- |
+| F1 | 成り立つ。ide の DNS で api.anthropic.com を試験用のサーバー（私設 CA の api.anthropic.com 証明書）に向けると、Box はシステムの信頼ストア（`/etc/ssl/certs`）の私設 CA で上流の TLS を検証し、要求を送った（`note[B0204]: the egress gateway also trusts 149 root certificates from this host's trust store`）。Host は `api.anthropic.com` のまま、すべてのパス（`/v1/messages`、`/api/claude_code/settings`、`policy_limits`、`bootstrap`、`event_logging` など）が届いた | 確認済み |
+| F2 | 成り立つ。プラットフォームの Agent pack の `[env]` に `CLAUDE_CODE_OAUTH_TOKEN = { from = "env:<変数>" }` を書くと、run トークンがそのまま Box の中に渡り、`Authorization: Bearer <run トークン>` で届いた。Box の資格情報の機能（route の `secret`）は使わない | 確認済み |
+| F3 | 成り立たない（plain http の場合）。Box の `[mcp.*]` の宛先を別のコンテナ（`10.205.5.50:8080`）にすると、`net:connect` は許可されたが、plain http の要求は届かなかった。Box は plain http を `host.box.internal` にしか送らない【確認済み：Box docs/user/egress.md】 | 確認済み |
+
+補足:
+- Box の egress の `backends`（route の転送先を指定する機能）でも llm-gateway に送れることを確かめた。ただし Host が書き換わり、Authorization が外れた。上の方針により採らない。
+- Claude Code は一部のパス（`/api/directory/server-urls`、`/api/event_logging/v2/batch`）を Authorization なしで送る。変更前は Box がこれにも本物のトークンを付けていた（`inject = "always"`）。
+
+計画の変更（利用者の承認待ち）:
+1. **mcp-gateway は、今の mcp-hub と同じく ide とネットワークを共有するサイドカー（`127.0.0.1:9100`）にする。** Box の `[mcp.sample]`（`host.box.internal:9100`）と中継の宛先は変えない。中継は run トークンのヘッダを付けるだけにする。資格情報は、別のコンテナの identity が持つ。ide の中の Box の外のプロセスからも 9100 に届くが、run トークンがなければ拒否する。
+2. **llm-gateway は、Authorization のない要求を、決めたパスだけ（`/api/directory/server-urls`、`/api/event_logging/*`、`/api/web/domain_info`）トークンを付けずに転送し、ほかは 401 で拒否する。** 本物の setup-token は、run トークンを確かめた要求にだけ付ける。
+3. Box の profile の変更は、`@box/claude-subscription` を外し、トークンなしの route（`[egress.anthropic] destinations = ["api.anthropic.com"]`）を足すことだけにする。
+
+## 計画の変更 2: run トークンを IdP の JWT にする（2026-12-16、利用者が承認）
+
+目的: AgentCore Gateway の inbound（CUSTOM_JWT）と、MCP の target の outbound（OAuth token exchange、on-behalf-of）に、そのまま対応させる。
+
+- run トークンは、Keycloak（本番は組織の IdP）が発行する JWT にする。identity が、開発者の device login のセッション（subject token）から token exchange で、`aud=llm-gateway` と `aud=mcp-gateway` の 2 つを発行する。寿命は 10 時間。
+- gateway は JWT を Keycloak の JWKS で検証する（`iss`、`aud`、`exp`）。identity への問い合わせはしない。
+- mcp-gateway は、受け取った JWT（`aud=mcp-gateway`）を subject にして、identity に交換を頼む。identity は mcp-gateway の client の資格情報で `aud=sample-mcp`（寿命 180 秒）に交換する（AgentCore Identity の OAuth2 credential provider の on-behalf-of に対応）。sample-mcp が許す `azp` は `mcp-gateway` にする。
+- llm-gateway は、setup-token を identity の API key の保管庫からもらう（AgentCore Identity の API key credential provider に対応）。
+- 変わること:
+  - JWT は即時には失効できない。寿命で抑える。ラッパーは終了時の失効をしない。
+  - Claude Code を使う前に、開発者は毎日 1 回 device login（`box-login`。今の `mcp-login` と同じ操作）をする。ログインしていなければ、ラッパーは起動しない（fail closed）。
+- AWS への対応: mcp-gateway と identity と run トークンは、AgentCore Gateway（MCP target）、AgentCore Identity、組織の IdP に対応する。llm-gateway（透過型）は、AgentCore の inference target に素直には移せない（base URL の変更で組織の server-managed settings が届かなくなる。inference target の outbound は API key と IAM だけ）。本番の形（自前の透過型 gateway か、Bedrock や API key に変えて inference target にするか）は、後続フェーズの判断事項として申し送る。
+
 ## 手順と変更するファイル
 
 0. **P6 を先に終える**（承認済みの `verification/p6/PLAN.md` のとおり）。
@@ -126,3 +158,15 @@
 
 - 私の作業: 実現性の試験 30〜45 分、構築 3〜4 時間、試験 1〜2 時間。
 - 利用者の作業: 画面の確認 10 分ほど（IDE の拡張で 1 往復の作業をする）。事前に手順と URL を伝える。
+
+## 後続フェーズへの申し送り（2026-12-16 の試験から。決定ではない）
+
+- **Box の外での run トークンの利用（P7-3 で確認）**: Box の外のプロセスは identity から run トークンをもらい、llm-gateway を使える。setup-token は持ち出せない。利用は監査ログで alice のものとして記録される。将来塞ぐ候補:
+  - Box の中はダミーの値（placeholder）とし、Box のゲートウェイが外へ出る通信に run トークンを差し込む。Box の中のプロセスがトークンをワークスペースに書き出して外へ渡す経路がなくなる。Box の役割は増える。
+  - identity が要求元を Box と区別できるようにする（Box や発行役を別ユーザーで動かし、uid で確かめる等）。今は開発者と同じユーザーのため区別できない。
+  - 送信元に縛ったトークン（DPoP、mTLS）、workload attestation（JWT-SVID 等）。
+  - いずれでも、Box の外のコードが `box run` を起動して使うことは残る。その利用は Box の統制下に入る。
+- **Claude Code の本体の固定**: root 所有の単一の版だけを置き、拡張機能のフォルダを読み取り専用にし、拡張機能の自動更新を止め、パッケージの取得元を許可リスト（例: CodeArtifact）に限る。端末の `claude` を外すかは試験項目が要る。ローカルでは、読み取り専用の拡張機能のフォルダで拡張機能が動くかだけを確かめる（手動の手順。未実施）。
+- **llm-gateway の本番の形**: 自前の透過型を持つか、AgentCore の inference target（base URL を変える。outbound は API key か IAM。組織の設定はファイルの managed settings で配る）にするかを決める。
+- **Messages API と Bedrock（mantle 経由）のフォールバック**: target の登録で切り替える形を想定。ローカルでは扱わない。
+- **MCP のサーバーからの通知**: mcp-gateway は GET を 405 にしているため、サーバーからの通知のストリームは使えない（`/exit` の待ちを避けるため）。通知が要る MCP サーバーを使うときは見直す。

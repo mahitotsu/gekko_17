@@ -43,7 +43,20 @@
 
 ## P7（gateway 構成）
 
-- 計画は承認済み: [verification/p7/PLAN.md](../p7/PLAN.md)。P6 を終えてから着手する。
+- 計画は承認済み: [verification/p7/PLAN.md](../p7/PLAN.md)（変更 1〜3 と「変更 2: run トークンを IdP の JWT にする」も承認済み）。
+- 2026-12-16 の進み具合:
+  - 実現性の試験 F1〜F3 を終えた（結果は PLAN.md）。
+  - `verification/p7/` に identity、llm-gateway、mcp-gateway（`services/`）、設定（`config/`）、ide のイメージ（`box/`）、compose を作り、起動した。P5 は `docker compose stop` で止めてある（ポートが同じため）。
+  - 起動手順: `cd verification/p7 && ./ca/make-ca.sh && docker build -f box/Dockerfile.ide -t box-p7-ide:0.1 . && docker build -t box-p7-services:0.1 services && docker compose up -d --no-build && docker exec box-p7-keycloak bash /opt/p7/init.sh`（compose の build は buildx の builder が手元のイメージを見ないので、docker build で作る）。
+  - 確認済み: identity から run トークン（JWT、aud=llm-gateway／mcp-gateway、10 時間）が発行される。`claude -p` が llm-gateway 経由で動いた（`/v1/messages` は inference target、`/api/*` は HTTP target。監査ログに利用者 alice）。MCP は mcp-gateway 経由で sample に届いた。
+  - 対話の起動では、組織の server-managed settings（hooks を含む）の承認の画面が出た（新しい Box の保存場所のため）。組織の設定が llm-gateway 経由で届いた証拠。承認は開発者が画面で行う（自動では答えない）。
+  - 利用者が IDE の端末で組織の設定を承認した。以後、対話の起動で組織の設定の表示（Welcome to the Accenture deployment…）が出る（P7-1 の確認）。
+  - **`/exit` の待ちの本当の原因（P7 で確認）:** Box（`box run`）は、エージェントが終わっても、開いたままの MCP の SSE ストリーム（`GET /mcp`）の接続を閉じず、応答が終わるまで待つ。gateway 側の `handler_cancellation` では直らない（P6-4 の「hub が切断を上流へ伝えない」という推論は誤り）。対策: mcp-gateway が GET に 405 を返す（target の `serverInitiatedStream: false`。MCP の Streamable HTTP で認められた応答。サーバーからの通知は届かなくなる）。直した後は、MCP がつながった状態で `/exit` から 0.51 秒。
+  - IDE を開いた直後（04:42:53）に、トークンのない MCP の要求が mcp-gateway に届き、拒否された（その後、OAuth の discovery の `/.well-known` も拒否）。同じ時刻の拡張の `workspace-trust`（ラッパー経由の `box run`）の Box の記録には 9100 への接続がなく、同じコマンドをラッパー経由で実行しても MCP の要求は出なかった。よって、要求は Box を通らない ide のコンテナの中のプロセスから来た（確認済み）。拡張そのもの（拡張ホスト）か、拡張が Box の外で起動した同梱の Claude Code かは未確認。P5 では認証なしで使えた経路で、P7 では run トークンがないので拒否される。
+  - services のイメージを作り直すと identity も作り直され、ログインが消える（subject token はメモリにだけ置くため。意図どおり）。そのときは box-login し直す。
+  - 未確認: `/api/claude_cli/bootstrap` が上流から 403（変更前の状態と比べる）。
+  - `p7-run.sh`（P7-1〜P7-8）を作り、全部合格した。結果は [verification/p7/README.md](../p7/README.md)、申し送りは PLAN.md の末尾。Box の外のプロセスが run トークンで llm-gateway を使える残存リスクを確認した。
+  - 次: 手動の手順（読み取り専用の拡張機能のフォルダで拡張機能が動くか）。
 - 計画書の決定事項の表に、D2、D5、D6、D8 の変更と D13 の追加を記録した（2026-12-16、利用者の承認）。
 
 ## 決定（2026-12-16 に利用者が承認）
