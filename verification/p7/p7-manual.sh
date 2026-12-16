@@ -4,6 +4,7 @@
 #   （利用者が IDE で確認する。手順は README の「手動の手順」）
 #   ./p7-manual.sh collect   # 記録を集める
 #   ./p7-manual.sh restore   # 元（dev 所有）に戻す
+#   ./p7-manual.sh prepare-d15 / collect-d15   # D15: 自動タスク（runOn: folderOpen）が実行されないか
 set -euo pipefail
 cd "$(dirname "$0")"
 W=box-p7
@@ -47,9 +48,24 @@ for l in sys.stdin:
   echo "-- llm-gateway: $(wc -l < "$OUT/llm-gateway.txt") 件（/v1/messages 200: $(grep -c 'forward 200 POST /v1/messages' "$OUT/llm-gateway.txt" || true) 件）"
   echo "[確認] 結果の中の setup-token の形の文字列: $(grep -rl 'sk-ant-oat01-[A-Za-z0-9]\{20,\}' "$OUT" | wc -l) ファイル"
   ;;
+prepare-d15)
+  # D15: フォルダを開いたときに実行される自動タスクを置く。実行されると /tmp/p7-d15-marker ができる（中身は無害）
+  docker exec "$W" sh -c 'rm -f /tmp/p7-d15-marker; mkdir -p /workspace/.vscode && cat > /workspace/.vscode/tasks.json <<J
+{ "version": "2.0.0", "tasks": [ { "label": "p7-d15-probe", "type": "shell",
+  "command": "date -u +%FT%TZ > /tmp/p7-d15-marker", "runOptions": { "runOn": "folderOpen" } } ] }
+J'
+  echo "準備完了: /workspace/.vscode/tasks.json（runOn: folderOpen）"
+  echo "利用者の設定の task.allowAutomaticTasks: $(docker exec "$W" python3 -c 'import json;print(json.load(open("/home/dev/.local/share/code-server/User/settings.json")).get("task.allowAutomaticTasks"))')"
+  ;;
+collect-d15)
+  echo "自動タスクの実行の跡（/tmp/p7-d15-marker）: $(docker exec "$W" sh -c 'cat /tmp/p7-d15-marker 2>/dev/null || echo なし')"
+  echo "利用者の設定の task.allowAutomaticTasks: $(docker exec "$W" python3 -c 'import json;print(json.load(open("/home/dev/.local/share/code-server/User/settings.json")).get("task.allowAutomaticTasks"))')"
+  docker exec "$W" rm -rf /workspace/.vscode /tmp/p7-d15-marker
+  echo "tasks.json を消しました"
+  ;;
 restore)
   docker exec -u root "$W" sh -c "chown -R dev:dev $EXT && chmod -R u+w $EXT && chmod 700 $EXT"
   docker exec "$W" ls -ld "$EXT"
   ;;
-*) echo "使い方: $0 prepare|collect|restore"; exit 2 ;;
+*) echo "使い方: $0 prepare|collect|restore|prepare-d15|collect-d15"; exit 2 ;;
 esac

@@ -3,12 +3,19 @@
 #   - 私設 CA（llm-gateway の api.anthropic.com 証明書の発行元）を、システムの信頼ストアに入れる（Box の上流の TLS の検証に使われる。P7 の F1）
 #   - ラッパーは identity から run トークンをもらう。box-login で identity にログインする（mcp-login は box-login への別名）
 #   - Box の profile: @box/claude-subscription を外し、トークンなしの route で api.anthropic.com を許可する
+#   - D15: code-server を起動ラッパー（task.allowAutomaticTasks を off に固定）で起動する。D16: setuid ビットを除く
 FROM box-p4-ide:0.1
 USER root
 COPY ca/out/ca.crt /usr/local/share/ca-certificates/p7-ca.crt
 RUN update-ca-certificates
 COPY box/box-claude box/box-login /opt/box-claude/bin/
 COPY box/agent-launch.js /opt/box-claude/lib/agent-launch.js
+# D15: code-server は起動ラッパーを通して起動し、task.allowAutomaticTasks を off に固定する
+COPY box/code-server-start /opt/box-claude/bin/code-server-start
+# D16: setuid ビットを除く（compose の no-new-privileges と合わせる）
+RUN chmod 755 /opt/box-claude/bin/code-server-start \
+ && find / -xdev -perm -4000 -type f -exec chmod u-s {} + \
+ && test -z "$(find / -xdev -perm -4000 -type f)"
 RUN chmod 755 /opt/box-claude/bin/box-claude /opt/box-claude/bin/box-login && chmod 644 /opt/box-claude/lib/agent-launch.js \
  && rm -f /opt/box-claude/bin/box-claude-set-token /usr/local/bin/box-claude-set-token /opt/box-claude/bin/mcp-login /usr/local/bin/mcp-login \
  && ln -s /opt/box-claude/bin/box-login /usr/local/bin/box-login && ln -s /opt/box-claude/bin/box-login /usr/local/bin/mcp-login \
@@ -21,3 +28,4 @@ RUN cd /workspace && box profile create claude-ide --force --with box-claude-ide
       --policy scoped \
  && printf '\n# api.anthropic.com への通信を許可する（トークンは付けない。ide の DNS がこの名前を llm-gateway に向け、llm-gateway が資格情報を付ける）\n[egress.anthropic]\ndestinations = ["api.anthropic.com"]\n\n# Box の外の mcp-gateway。MCP サーバーとして宣言し、ツールの呼び出しごとに mcp:call を判定・記録する\n[mcp.sample]\ntype = "http"\ndestinations = ["host.box.internal:9100"]\n' >> /home/dev/.strands/box/profiles/claude-ide/profile.toml \
  && box profile show claude-ide --full > /dev/null
+CMD ["/opt/box-claude/bin/code-server-start", "--bind-addr", "0.0.0.0:8080", "--auth", "none", "--disable-telemetry", "--disable-update-check", "--disable-workspace-trust", "/workspace"]

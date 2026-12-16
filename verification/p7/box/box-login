@@ -6,7 +6,7 @@
 # 開発者のトークン（subject token）は identity（別のコンテナ）のメモリにだけ置かれ、この端末にも Box の中にも渡らない。
 # Claude Code の起動時に、ラッパーが identity から run トークン（JWT、寿命 10 時間）をもらう。
 set -euo pipefail
-A=${BOX_IDENTITY_URL:-http://identity:9201}
+A=${BOX_IDENTITY_URL:-http://identity-user:9201}
 case "${1:-}" in
   --status) curl -fsS "$A/status"; echo; exit ;;
   --logout) curl -fsS -X POST "$A/logout"; echo; exit ;;

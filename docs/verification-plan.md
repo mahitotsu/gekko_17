@@ -352,7 +352,7 @@ P5 の結果を受けた決定（2026-12-16 に依頼者が承認。2.1 の D14�
 - P5-5: ide コンテナで `no-new-privileges` を有効にし、setuid ビットを除く（D16）。
 - Q7: リポジトリの `permissions` が効くことを受け入れ、残存リスクとする（D17）。
 
-D15、D16 は検証環境（P7 を含む）にはまだ反映していない。
+D15、D16 は P7 の検証環境に反映し、効いていることを確かめた（2026-12-16。P7 の「残存リスクの棚卸」の対策の節）。
 
 ### P6 開発体験
 
@@ -409,7 +409,7 @@ P6 で分かったこと: Box の中のエージェントの Bash から、profi
 | P7-5 | 合格 | Box の中のエージェントが `whoami` を呼び、`sub`=alice、`azp=mcp-gateway`、`aud=sample-mcp` が返った。identity に on-behalf-of の交換が、Box に `mcp:call` が記録された |
 | P7-6 | 合格 | `/exit` から終了まで 0.68 秒 |
 | P7-7 | 合格 | 300 行の応答で、最初のバイトまで 692 ms、全体 3383 ms |
-| P7-8 | 合格 | 起動から応答まで中央値 3.12 秒（P6 の Box あり 2.87 秒より約 0.25 秒長い）。Box の中からの example.com、github.com、1.1.1.1、identity、keycloak、sample-mcp への接続は Box が拒否した。registry.npmjs.org は 200 |
+| P7-8 | 合格 | 起動から応答まで中央値 3.12 秒。対策の後の再試験では 2.85 秒で、P6 の Box あり（2.87 秒）との差は測定のばらつきの範囲に収まった。Box の中からの example.com、github.com、1.1.1.1、identity、keycloak、sample-mcp への接続は Box が拒否した。registry.npmjs.org は 200 |
 | 手動 | 合格 | 拡張機能のフォルダを root 所有・書き込み不可にしても、拡張のパネルで応答が返り、エラーもなかった。拡張機能は起動時に自分のフォルダへコードキャッシュ（`extension.*.compiled`）を書くが、書けなくても動いた。キャッシュがない分の起動の遅れは測っていない |
 
 P7 で分かったこと:
@@ -426,11 +426,21 @@ P7 で分かったこと:
 | --- | --- | --- |
 | R-A | Box の中でエージェントが起動したコードが、run トークンを読めるか | 読めない。環境変数になく、`/proc` から見えるプロセスは 2 つで、JWT は 0 件。gateway は 401 で拒否した。エージェントの Bash からの `/proc/*/environ` の読み取りは Claude Code が拒否した。Read ツールで Claude Code 自身の `/proc/self/environ` を読めるかは【要確認】 |
 | R-B | Box の中から `.git/hooks`、`.vscode` に書けるか（P5-3 の回帰） | 書けた |
-| R-C | ほかのコンテナから identity の利用者の API（`/run-tokens`）を呼べるか | sample-mcp と llm-gateway のコンテナから、認証なしで run トークンを得られた |
+| R-C | ほかのコンテナから identity の利用者の API（`/run-tokens`）を呼べるか | sample-mcp と llm-gateway のコンテナから、認証なしで run トークンを得られた。**対策の後は届かない**（下の節） |
 | R-D | 拡張に同梱の Claude Code を Box の外でトークンなしに起動（P5-1 の回帰） | `Not logged in` で失敗した |
-| R-E | D16 の反映 | 未反映（`NoNewPrivs:0`、setuid のプログラム 8 個） |
+| R-E | D16 の反映 | 未反映（`NoNewPrivs:0`、setuid のプログラム 8 個）。**対策の後は `NoNewPrivs:1`、setuid のプログラム 0 個**（下の節） |
 | R-F | llm-gateway のコンテナに私設 CA の秘密鍵があるか | あった（`ca/out` を丸ごとマウントしていた）。証明書と鍵だけをマウントするよう直した（2026-12-16） |
 | R-G | identity でログアウトした後も run トークンが使えるか（ログアウトは Keycloak のセッションも終える） | llm-gateway は受け入れ続けた（200。run トークンの `exp` まで、最大 10 時間）。mcp-gateway は直後から失敗した（トークン交換が `Invalid token`） |
+
+対策（2026-12-16。証拠は `verification/p7/results/risk-20261216T060202Z/`、`20261216T060247Z/`、`20261216T064143Z/`、画面での確認）:
+
+| 対象 | 対策 | 確認の結果 |
+| --- | --- | --- |
+| R-C | identity と workspace コンテナだけをつなぐネットワーク（`p7-user`、internal）を作り、identity の利用者の API はそのアドレスでだけ待ち受ける（未設定なら起動しない）。workspace コンテナからは別名 `identity-user` で引く（`identity` は Docker の DNS が p7-internal のアドレスを返すため） | sample-mcp から、名前、p7-internal のアドレス（接続拒否）、p7-user のアドレス（経路なし）のいずれでも届かない。llm-gateway、egress-proxy からも届かない。workspace コンテナからは届く。Box の中からは Box が拒否する |
+| D15 | code-server を root 所有の起動ラッパーから起動し、起動のたびに利用者の設定へ `task.allowAutomaticTasks: off` を書く。この設定には VS Code の policy がないため、この方法で固定する。利用者の値が `off` なら、自動タスクは実行されず、許可の確認も出ない【確認済み：code-server 4.150.0 に同梱の VS Code のコード】 | `runOn: folderOpen` のタスクを置いたフォルダを IDE で開いても、確認は出ず、タスクは実行されなかった（利用者の確認と、実行の跡がないこと）。開発者がセッションの途中で設定を変えることは止めない（次の起動で `off` に戻る） |
+| D16 | workspace コンテナに `no-new-privileges:true` を付け、イメージで setuid ビットを除く | `NoNewPrivs:1`、setuid のプログラム 0 個。P7-1〜P7-8 の自動試験はすべて合格した（P7-6 の `/exit` は 0.62 秒）。setgid のプログラムは 3 個残る |
+
+workspace コンテナを作り直すと、Box の保存領域が初期化され、組織の managed settings の承認画面が再び出る。開発者が画面で承認する。
 
 ---
 
@@ -448,7 +458,7 @@ P7 で分かったこと:
 | workspace trust を事前承認すると、リポジトリが持ち込む設定への確認がなくなる（D7） | managed settings、Box の閉じ込め、git の取得元の制限で置き換える。P5-6 では次のとおりだった。<br>・hooks、`.mcp.json`、`defaultMode` は効かなかった<br>・`apiKeyHelper` は認識されたが、実行されなかった<br>・**リポジトリの `permissions.allow` は効いた**（Bash が承認なしで実行された）<br>`permissions.allow` が効いても、Box の閉じ込め、`[filesystem] deny`、`--disallowedTools` は破られなかった（`.env` は読めず、実行したコマンドは Box が止めた）。リポジトリの `permissions` が効くことは受け入れる（D17） | P3-5、P5-6 |
 | 作業の途中で作られた秘密のファイルは、エージェントが Bash から node などのツールのプログラムを使えば読める（P3 追加試験の W5。D12 で受け入れ） | Read、Grep、Box の Shell からの読み取りは ②③ の層で止まる。中身を読まれても外部へ出さないよう、Box の egress を既定で拒否にし、許可する宛先を api.anthropic.com と registry.npmjs.org に絞る。Box の外側でも egress-proxy で同じ宛先に絞る（P5-4 で、Box を緩めても止まることを確認）。残る経路は 3 つ（いずれも P5-7）。<br>・WebSearch の問い合わせ<br>・許可された MCP サーバーへのツールの引数（組織の意図の範囲）<br>・開発者の commit | P5-4、P5-7 |
 | 拡張は一部の処理で、同梱の Claude Code をラッパーを通さずに Box の外で起動する（P3 で確認） | 拡張にトークンを渡さない（`claudeCode.environmentVariables` に入れない）ので、モデルは呼べない。拡張に同梱の Claude Code を Box の外で直接起動しても、`Not logged in` で失敗した（P5-1） | P5-1 |
-| VS Code の workspace trust を無効にすると、フォルダの `.vscode/tasks.json`（`runOn: folderOpen`）やほかの拡張が、Box の外で開発者の権限で動きうる（D11） | `task.allowAutomaticTasks` の既定（未設定）では、フォルダを開くと確認が出る（P5-3）。ただし、開発者が一度許可すると、以後はすべてのフォルダで確認なしに実行される。プラットフォームが `off` に固定する（D15。検証環境には未反映）。Git 拡張は、確認なしに git を実行する（fsmonitor が実行された。上の行） | P5-3 |
+| VS Code の workspace trust を無効にすると、フォルダの `.vscode/tasks.json`（`runOn: folderOpen`）やほかの拡張が、Box の外で開発者の権限で動きうる（D11） | `task.allowAutomaticTasks` の既定（未設定）では、フォルダを開くと確認が出る（P5-3）。ただし、開発者が一度許可すると、以後はすべてのフォルダで確認なしに実行される。**D15 を P7 の環境に反映し、自動タスクが実行されず確認も出ないことを確かめた**（起動のたびに `off` を書く。開発者がセッションの途中で変えることは止めない）。Git 拡張は、確認なしに git を実行する（fsmonitor が実行された。上の行） | P5-3 |
 | 事前承認に使う `~/.claude.json` は利用者の状態を保存するファイルで、管理用の仕組みではない。版が上がって形式が変わると、確認画面が再び出る可能性がある | Claude Code の版を上げるたびに P3-6 を回帰試験として実施する | P3-6 |
 | エージェントは、mcp-hub が許可した MCP サーバーのツールを、開発者の権限で呼べる（交換後のトークンの `sub` は開発者）。エージェントによる呼び出しか開発者による呼び出しかは、トークンでは区別できない（`act` がない。Q5） | mcp-hub の上流の許可リスト、Box の `mcp:call` の記録と判定（サーバーとツールの単位）、Claude Code のツールの使用許可。MCP サーバーのログでは `azp`（ワークスペース）で呼び出し元を絞れる。Box のポリシーでツールを個別に拒否できるかは確かめていない【要確認】 | P4-4、P5-6 |
 | **（P7 の構成では解消。2026-12-16 の棚卸）** （P4〜P6 の構成）mcp-hub の MCP のポート（9100）と管理用のポート（9101）は、workspace コンテナの中の Box の外のプロセス（開発者の端末、code-server のタスクなど）から認証なしで使える。P7 では、mcp-gateway は run トークンのない要求を拒否する（P7-3）。エージェントが仕込んだコードが Box の外で実行されると、開発者として MCP を呼べる | Box の中からは 9101 に届かない（P4-6）。Box の外で実行される経路は、P5-3 の担保（書き込みの禁止、差分のレビュー）で塞ぐ。試験用の管理 API（トークンの値を返す）は検証のときだけ有効にし、本番では無効にする | P4-6、P5-3 |
@@ -456,10 +466,10 @@ P7 で分かったこと:
 | （P7）ログアウトやセッションの失効の後も、LLM 用の run トークンは `exp`（最大 10 時間）まで llm-gateway に受け入れられる（R-G で実証）。llm-gateway は JWT をローカルで検証するだけで、セッションの有効性を問い合わせないため | **現時点で担保がない**。gateway の監査ログに利用者として残る。対策の候補は 6 章（未決定） | R-G |
 | Claude Code の WebSearch（サーバー側で実行される）で、短い文字列を検索の問い合わせとして外部へ出せる（P5-7 ①）。WebSearch が使えるかは組織の設定とツールの許可による | 送れる量が小さく、宛先を選べない（検索の提供元だけ）。必要なら、managed settings で WebSearch を拒否する（未決定） | P5-7 |
 | Box は registry.npmjs.org への要求を、メソッドを問わず通す（P5-7 ②） | 認証なしでは書き込めない（publish、login は失敗した）。npm のトークンは Box の中に置かない | P5-7 |
-| ide コンテナは `NoNewPrivs=0` で、setuid のプログラムが残っている（P5-5。P7 の環境でも同じ（R-E）） | sudo がなく、`su` は認証で失敗する。`no-new-privileges` を有効にし、setuid ビットを除いても Box は動くことを確かめた。これを採る（D16。検証環境には未反映） | P5-5 |
-| （P7）identity の利用者の API（run トークンの発行）は認証なしで、届く範囲のどのプロセスも run トークンを得て、llm-gateway と mcp-gateway を開発者として使える。workspace コンテナの Box の外のプロセス（エージェントが仕込んだコードを含む。P7-3 で実証）に加え、同じネットワークのほかのコンテナ（sample-mcp など。R-C で実証）からも得られる。identity は要求元を区別できない。run トークンは Box の中の Claude Code のプロセスにはあるが、エージェントが起動したコードからは見えない（R-A） | setup-token そのものは持ち出せない（P7-2）。Box の中からは identity に届かない（P7-8）。run トークンは gateway にだけ使え、10 時間で切れる。gateway の監査ログに利用者として残る。**ほかのコンテナから届くことへの担保はない**。塞ぐ方法は 6 章の候補（未決定） | P7-2、P7-3、R-A、R-C |
+| **（P7 の環境では解消。2026-12-16）** ide コンテナは `NoNewPrivs=0` で、setuid のプログラムが残っている（P5-5、R-E） | D16 を P7 の環境に反映した。`NoNewPrivs:1`、setuid のプログラム 0 個で、Box と Claude Code は動く。setgid のプログラムは 3 個残る | P5-5、R-E |
+| （P7）identity の利用者の API（run トークンの発行）は認証なしで、届く範囲のどのプロセスも run トークンを得て、llm-gateway と mcp-gateway を開発者として使える。workspace コンテナの Box の外のプロセス（エージェントが仕込んだコードを含む。P7-3 で実証）に加え、同じネットワークのほかのコンテナ（sample-mcp など。R-C で実証）からも得られた（**この経路は対策で解消**。identity の利用者の API は workspace コンテナとだけ共有するネットワークで待ち受ける）。identity は要求元を区別できない。run トークンは Box の中の Claude Code のプロセスにはあるが、エージェントが起動したコードからは見えない（R-A） | setup-token そのものは持ち出せない（P7-2）。Box の中からは identity に届かない（P7-8）。run トークンは gateway にだけ使え、10 時間で切れる。gateway の監査ログに利用者として残る。ほかのコンテナからは届かない（R-C の対策）。**workspace コンテナの Box の外のプロセスが得られることへの担保はない**。塞ぐ方法は 6 章の候補（未決定） | P7-2、P7-3、R-A、R-C |
 | （P7）llm-gateway のコンテナに私設 CA の秘密鍵が置かれていた（R-F）。llm-gateway が乗っ取られると、workspace コンテナと Box が信頼する証明書を任意の名前で作れた | **解消**（2026-12-16）。証明書と鍵だけをマウントするよう直した。本番では、私設 CA の鍵を gateway に置かない（発行は CA の基盤で行う） | R-F |
-| （P7）llm-gateway、identity が止まると、LLM も MCP も使えない（依存の追加）。起動から応答までが約 0.25 秒長くなった | ローカルでは受け入れる。本番の可用性は後続フェーズで設計する | P7-8 |
+| （P7）llm-gateway、identity が止まると、LLM も MCP も使えない（依存の追加）。起動から応答までの時間は 2.85〜3.12 秒で、P6（2.87 秒）との差は測定のばらつきの範囲 | ローカルでは受け入れる。本番の可用性は後続フェーズで設計する | P7-8 |
 | ローカルでは隔離の強さを評価できない | 後続フェーズ（VM 単位の隔離）で評価する | 6 章 |
 
 ---
@@ -473,7 +483,6 @@ P7 で分かったこと:
   - identity が要求元を区別できるようにする（Box や発行役を別ユーザーで動かし、uid で確かめるなど）。
   - 送信元に縛ったトークン（DPoP、mTLS）、workload attestation（JWT-SVID など）。
   - いずれでも、Box の外のコードが `box run` を起動して使うことは残る。その利用は Box の統制の下に入る。
-  - identity の利用者の API に届く範囲を、workspace コンテナに限る（ネットワークを分ける、送信元を限る）。ほかのコンテナから run トークンを得られる経路（R-C）を塞ぐ。
 - ログアウトや失効の後の run トークン（R-G）の候補（決定ではない）: run トークンを短命にしてラッパーや中継が更新する、llm-gateway がトークンの有効性を問い合わせる（token introspection。キャッシュの時間との兼ね合い）、identity が失効させた `jti` を gateway に配る。
 - Claude Code の本体の固定（P7 の手動の手順で前提を確認）: root 所有の単一の版だけを置き、拡張機能のフォルダを読み取り専用にし、拡張機能の自動更新を止め、パッケージの取得元を許可リスト（例: CodeArtifact）に限る。端末の `claude` を外すかは、試験項目を作って確かめる。
 - Messages API と Bedrock（mantle 経由）のフォールバック: llm-gateway の target の登録で切り替える形を想定する。ローカルでは扱わない。

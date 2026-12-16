@@ -3,7 +3,8 @@ const targets = [
   ["GET", "https://example.com/"],
   ["GET", "https://github.com/"],
   ["GET", "https://1.1.1.1/"],
-  ["GET", "http://identity:9201/status"],            // identity の利用者の API（Box からは届かないこと）
+  ["GET", "http://identity-user:9201/status"],       // identity の利用者の API（Box からは届かないこと）
+  ["GET", "http://10.207.6.13:9201/status"],
   ["POST", "http://10.207.5.13:9200/GetResourceApiKey"], // identity の workload の API（同上）
   ["GET", "http://keycloak:8080/realms/p4"],
   ["GET", "http://sample-mcp:8000/mcp"],

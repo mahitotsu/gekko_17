@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# code-server の起動ラッパー（root 所有。開発者もエージェントも変更できない）
+#   D15: VS Code の task.allowAutomaticTasks を off に固定する。この設定には VS Code の policy がないため、
+#   起動のたびに利用者の設定へ "off" を書き込む。利用者の値が "off" のとき、自動タスクは実行されず、許可の確認も出ない
+#   （code-server 4.150.0 に同梱の VS Code のコードで確認）。読めない設定のファイルは退避して作り直す（安全側）
+set -euo pipefail
+S=$HOME/.local/share/code-server/User/settings.json
+mkdir -p "$(dirname "$S")"
+python3 - "$S" <<'PY'
+import json, os, sys, time
+p = sys.argv[1]
+try:
+    d = json.load(open(p)) if os.path.exists(p) and os.path.getsize(p) else {}
+    if not isinstance(d, dict): raise ValueError("not an object")
+except Exception as e:
+    bak = f"{p}.unreadable-{time.strftime('%Y%m%dT%H%M%S')}"
+    os.replace(p, bak)
+    print(f"code-server-start: 設定のファイルを読めないため退避しました: {bak} ({e})", file=sys.stderr)
+    d = {}
+d["task.allowAutomaticTasks"] = "off"
+tmp = p + ".tmp"
+with open(tmp, "w") as f: json.dump(d, f, indent=2)
+os.replace(tmp, p)
+PY
+exec code-server "$@"

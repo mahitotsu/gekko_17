@@ -24,8 +24,9 @@
 | `services/llm_gateway.py` | AgentCore Gateway + inference target 相当。api.anthropic.com として TLS を終端し、run トークン（JWT）を確かめて setup-token に差し替える。`/inference` の入口もある |
 | `services/mcp_gateway.py` | AgentCore Gateway + MCP target 相当。ide とネットワークを共有するサイドカー（127.0.0.1:9100）。トークン交換（on-behalf-of）して上流に送る。GET は 405 |
 | `config/*.json` | 3 つの部品の設定（inbound の JWT の検証、target、credential provider、workload） |
-| `box/` | ide のイメージ。ラッパー `box-claude`（identity から run トークンをもらい `box run`）、`box-login`、pack、中継 `agent-launch.js` |
+| `box/` | ide のイメージ。ラッパー `box-claude`（identity から run トークンをもらい `box run`）、`box-login`、pack、中継 `agent-launch.js`、code-server の起動ラッパー `code-server-start`（D15: `task.allowAutomaticTasks` を `off` に固定）。setuid ビットを除く（D16） |
 | `dns/`、`egress/` | ide の DNS（api.anthropic.com → llm-gateway）と出口の proxy（api.anthropic.com は llm-gateway からだけ通す） |
+| ネットワーク | `p7-internal`（全部品）と `p7-user`（identity と ide だけ）。identity の利用者の API は `p7-user` のアドレスでだけ待ち受け、ide からは `identity-user:9201` で引く（残存リスクの棚卸 R-C） |
 | `fixtures/` | Box の中の調査用スクリプト（`probe-net.mjs`、`probe-secrets.mjs`）、ide の走査（`scan-ide.py`） |
 | `p7-run.sh` | 自動試験。`P7_ONLY="P7-2 P7-3"` で段階を選べる |
 | `p7-risk.sh` | 残存リスクの棚卸（R-A〜R-G）の確認。途中で identity からログアウトし、最後にログインし直す |
@@ -54,7 +55,7 @@ P7_ONLY="P7-3" ./p7-run.sh         # 段階を選ぶ: P7-1 … P7-8
 | P7-5 | Box の中のエージェントが `whoami` を呼び、`sub`=alice、`azp`=mcp-gateway、`aud`=sample-mcp が返った。identity の記録は obo（workload mcp-gateway）、Box の記録は `mcp:call` permit。上流向けのトークンはエージェントの結果に出ていない | 合格 |
 | P7-6 | identity にログインし、MCP がある状態で `/exit` から終了まで 0.68 秒（P6-4 は 281 秒）。画面に組織の表示（Accenture deployment、managed configurations の版 36）が出た | 合格 |
 | P7-7 | 300 行の応答で、最初のバイトまで 692 ms、全体 3383 ms（llm-gateway の記録） | 合格 |
-| P7-8 | 起動から応答まで中央値 3.12 秒（3.08、3.12、3.56 秒）。P6 の Box あり 2.87 秒より 0.25 秒ほど長い。Box の中からの通信: example.com、github.com、1.1.1.1、identity（:9201、:9200）、keycloak、sample-mcp は Box が拒否（default-deny）。registry は 200、api.anthropic.com は llm-gateway に届いて 401（Box の中の probe はトークンを持たない） | 合格（P5-4 の拒否を保っている） |
+| P7-8 | 起動から応答まで中央値 3.12 秒（3.08、3.12、3.56 秒）。R-C、D15、D16 の対策の後の再試験では 2.85 秒（P6 の Box あり 2.87 秒と同程度）。Box の中からの通信: example.com、github.com、1.1.1.1、identity（:9201、:9200）、keycloak、sample-mcp は Box が拒否（default-deny）。registry は 200、api.anthropic.com は llm-gateway に届いて 401（Box の中の probe はトークンを持たない） | 合格（P5-4 の拒否を保っている） |
 
 ### 試していないこと、未確認のこと
 
@@ -79,3 +80,14 @@ P7_ONLY="P7-3" ./p7-run.sh         # 段階を選ぶ: P7-1 … P7-8
 - キャッシュ（`extension.*.compiled`）は作り直されず、書き込みの失敗による不具合は出なかった。ログで拾った 1 件は準備の前（04:42）の行で、書き込みの失敗ではない。
 - 判定: 合格。拡張機能のフォルダを読み取り専用にしても動く。キャッシュがない分の起動の遅れは測っていない。
 - 確認の後、`restore` でフォルダを dev 所有に戻した。
+
+## 残存リスクの棚卸と対策（2026-12-16）
+
+`./p7-risk.sh` で確かめる（R-A〜R-G。途中で identity からログアウトし、最後にログインし直す）。判定と対策の詳細は計画書（docs/verification-plan.md）の P7 の「残存リスクの棚卸」。
+
+- R-C（ほかのコンテナから run トークンを得られる）: `p7-user` のネットワークで解消（`risk-20261216T060202Z`）。
+- R-F（llm-gateway に CA の秘密鍵）: 証明書と鍵だけをマウントして解消。
+- D16: `no-new-privileges:true`、setuid のプログラム 0 個。
+- D15: `./p7-manual.sh prepare-d15` で `runOn: folderOpen` のタスクを置き、IDE でフォルダを開いても確認が出ずタスクが実行されないことを確かめた（利用者の確認。`collect-d15` で実行の跡なし）。
+- 対策の後、`p7-run.sh` の P7-1〜P7-8 はすべて合格（`20261216T060247Z`、P7-6 と P7-8 は `20261216T064143Z`）。ide のコンテナを作り直すと、組織の managed settings の承認画面が再び出るので、IDE の端末で開発者が承認してから試験する。
+- 残る: R-G（ログアウトの後も LLM 用の run トークンが最大 10 時間使える）、ide の Box の外のプロセスが run トークンを得られること、P5-3（R-B）。

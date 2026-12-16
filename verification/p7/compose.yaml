@@ -50,11 +50,15 @@ services:
       P7_MCP_GATEWAY_CLIENT_SECRET: mcp-gateway-p7-secret
       P7_WORKLOAD_KEY_LLM: p7-workload-key-llm        # 検証専用のダミー（本番は workload identity）
       P7_WORKLOAD_KEY_MCP: p7-workload-key-mcp
+      P7_USER_API_HOST: 10.207.6.13                   # 利用者の API は p7-user（ide とだけ共有）で待ち受ける（R-C）
     volumes:
       - ./config/identity.json:/config/identity.json:ro
       - box-claude-token:/run/box-claude:ro
     networks:
-      p7-internal: { ipv4_address: 10.207.5.13 }
+      p7-internal: { ipv4_address: 10.207.5.13 }     # workload の API（gateway から）
+      p7-user:                                       # 利用者の API（ide からだけ）。名前 identity は Docker の DNS が p7-internal のアドレスを返すので、別名で引く
+        ipv4_address: 10.207.6.13
+        aliases: [identity-user]
     depends_on: [keycloak]
 
   llm-gateway:
@@ -88,9 +92,10 @@ services:
     container_name: box-p7
     security_opt:
       - seccomp=../p0/seccomp/box.json
+      - no-new-privileges:true                        # D16（setuid ビットはイメージで除く）
     volumes:
       - ./workspace:/workspace                        # setup-token のボリュームは付けない（D6 の変更）
-    networks: [p7-internal]
+    networks: [p7-internal, p7-user]
     dns: [10.207.5.11]
 
   mcp-gateway:
@@ -157,6 +162,10 @@ networks:
     internal: true
     ipam:
       config: [{ subnet: 10.207.5.0/24 }]
+  p7-user:                                            # identity の利用者の API と ide だけをつなぐ（R-C）
+    internal: true
+    ipam:
+      config: [{ subnet: 10.207.6.0/24 }]
   p7-external: {}
 
 volumes:

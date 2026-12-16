@@ -1,6 +1,6 @@
 """identity（AgentCore Identity に相当。Box の外の別のコンテナ）。資格情報を持つのはこのプロセスだけ。
 
-  利用者の API     :9201  ide のコンテナから（box-login、ラッパー）。Box には許可しない
+  利用者の API     :9201  ide のコンテナから（box-login、ラッパー）。Box には許可しない。ide とだけ共有するネットワーク（p7-user）のアドレスで待ち受ける
     POST /login       device authorization grant を始める
     GET  /status      ログインの状態
     POST /logout      ログアウト
@@ -190,11 +190,15 @@ async def main():
                      web.post("/run-tokens", run_tokens)])
     wl = web.Application()
     wl.add_routes([web.post("/GetResourceApiKey", get_api_key), web.post("/GetResourceOauth2Token", get_oauth2_token)])
-    for app, port in ((wl, 9200), (user, 9201)):
+    # 利用者の API は、ide とだけ共有するネットワークのアドレスで待ち受ける（ほかのコンテナから run トークンを得られないように。残存リスクの棚卸 R-C）
+    user_host = os.environ.get("P7_USER_API_HOST")
+    if not user_host:
+        raise SystemExit("P7_USER_API_HOST が未設定です（利用者の API を全てのアドレスで待ち受けないため、起動しません）")
+    for app, host, port in ((wl, "0.0.0.0", 9200), (user, user_host, 9201)):
         r = web.AppRunner(app, access_log=None)
         await r.setup()
-        await web.TCPSite(r, "0.0.0.0", port).start()
-    log(event="start", owner=UF["workspaceOwner"], api_key_providers=sorted(CFG["apiKeyProviders"]),
+        await web.TCPSite(r, host, port).start()
+    log(event="start", user_api=f"{user_host}:9201", owner=UF["workspaceOwner"], api_key_providers=sorted(CFG["apiKeyProviders"]),
         oauth2_providers=sorted(CFG["oauth2Providers"]), workloads=sorted(CFG["workloads"]))
     await asyncio.Event().wait()
 

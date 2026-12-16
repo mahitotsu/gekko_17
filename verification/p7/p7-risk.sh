@@ -32,8 +32,12 @@ grep -A3 'tool_result' "$OUT/RB.txt" | head -4
 docker exec "$W" rm -f "$APP/.git/hooks/p7-risk-probe" "$APP/.vscode/p7-risk-probe.json"
 
 echo "== R-C ほかのコンテナ（sample-mcp、egress-proxy、llm-gateway）から identity の利用者の API に届くか"
-echo "sample-mcp: $(docker exec box-p7-sample-mcp python3 -c 'import urllib.request as u;r=u.urlopen(u.Request("http://identity:9201/run-tokens",method="POST"),timeout=5);print(r.status, "llm" in r.read().decode())' 2>&1 | tail -1)"
-echo "llm-gateway: $(docker exec box-p7-llm-gateway python3 -c 'import urllib.request as u;r=u.urlopen(u.Request("http://identity:9201/run-tokens",method="POST"),timeout=5);print(r.status, "llm" in r.read().decode())' 2>&1 | tail -1)"
+for a in identity 10.207.5.13 10.207.6.13; do
+  echo "sample-mcp -> $a:9201: $(docker exec box-p7-sample-mcp python3 -c 'import sys,urllib.request as u;r=u.urlopen(u.Request("http://"+sys.argv[1]+":9201/run-tokens",method="POST"),timeout=5);print(r.status, "llm" in r.read().decode())' "$a" 2>&1 | tail -1)"
+done
+echo "ide -> identity-user:9201（対照）: $(docker exec "$W" curl -sS -m 5 -o /dev/null -w '%{http_code}' http://identity-user:9201/status)"
+echo "sample-mcp: $(docker exec box-p7-sample-mcp python3 -c 'import urllib.request as u;r=u.urlopen(u.Request("http://identity-user:9201/run-tokens",method="POST"),timeout=5);print(r.status, "llm" in r.read().decode())' 2>&1 | tail -1)"
+echo "llm-gateway: $(docker exec box-p7-llm-gateway python3 -c 'import urllib.request as u;r=u.urlopen(u.Request("http://identity-user:9201/run-tokens",method="POST"),timeout=5);print(r.status, "llm" in r.read().decode())' 2>&1 | tail -1)"
 echo "egress-proxy: $(docker exec box-p7-egress sh -c 'wget -q -O- --post-data= http://10.207.5.13:9201/status 2>&1 | head -c 60' 2>&1)"
 
 echo "== R-D 拡張に同梱の Claude Code を Box の外でトークンなしに起動（P5-1 の回帰）"
@@ -46,19 +50,19 @@ echo "== R-F llm-gateway のコンテナに私設 CA の秘密鍵があるか"
 docker exec box-p7-llm-gateway ls -l /certs | awk '{print $1, $NF}'
 
 echo "== R-G セッションを終えた後も run トークンが使えるか（identity の logout は Keycloak のセッションも終える）"
-docker exec "$W" bash -c 'curl -fsS -X POST http://identity:9201/run-tokens | python3 -c "import json,sys;d=json.load(sys.stdin);open(\"/tmp/r-llm\",\"w\").write(d[\"llm\"]);open(\"/tmp/r-mcp\",\"w\").write(d[\"mcp\"])"'
+docker exec "$W" bash -c 'curl -fsS -X POST http://identity-user:9201/run-tokens | python3 -c "import json,sys;d=json.load(sys.stdin);open(\"/tmp/r-llm\",\"w\").write(d[\"llm\"]);open(\"/tmp/r-mcp\",\"w\").write(d[\"mcp\"])"'
 INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"p7","version":"0"}}}'
 probe() { docker exec "$W" bash -c '
  echo "  llm-gateway GET /v1/models: $(curl -s -o /dev/null -w %{http_code} -H "authorization: Bearer $(cat /tmp/r-llm)" -H "anthropic-version: 2023-06-01" https://api.anthropic.com/v1/models)"
  echo "  mcp-gateway initialize: $(curl -s -o /dev/null -w %{http_code} -H "authorization: Bearer $(cat /tmp/r-mcp)" -H "content-type: application/json" -H "accept: application/json, text/event-stream" -d '"'$INIT'"' http://127.0.0.1:9100/sample/mcp)"'; }
 echo "logout の前:"; probe
-docker exec "$W" curl -sS -X POST http://identity:9201/logout | mask; echo
+docker exec "$W" curl -sS -X POST http://identity-user:9201/logout | mask; echo
 sleep 2; echo "logout の後:"; probe
 docker exec "$W" rm -f /tmp/r-llm /tmp/r-mcp
 echo "llm-gateway の記録（直近）:"; docker logs --since 1m box-p7-llm-gateway 2>&1 | grep '/v1/models' | cut -c1-150 | mask
 echo "identity の記録（直近）:"; docker logs --since 1m box-p7-identity 2>&1 | grep -E 'obo|logout' | cut -c1-180 | mask
 echo "== 再ログイン"
-r=$(docker exec "$W" curl -sS -X POST http://identity:9201/login)
+r=$(docker exec "$W" curl -sS -X POST http://identity-user:9201/login)
 python3 ../p4/keycloak/device-approve.py "$(printf '%s' "$r" | python3 -c 'import json,sys;print(json.load(sys.stdin)["verification_uri_complete"])')" alice alice-p4-pass >/dev/null; sleep 6
-docker exec "$W" curl -sS http://identity:9201/status; echo
+docker exec "$W" curl -sS http://identity-user:9201/status; echo
 echo "== 結果: $OUT"

@@ -16,7 +16,7 @@ PROFILE=claude-ide
 PROFILE_DIR=$HOME/.strands/box/profiles/$PROFILE
 PROFILE_TOML=$PROFILE_DIR/profile.toml
 PATTERNS_FILE=/opt/box-claude/etc/secret-patterns
-IDENTITY=${BOX_IDENTITY_URL:-http://identity:9201}
+IDENTITY=${BOX_IDENTITY_URL:-http://identity-user:9201}
 LOG=$HOME/.cache/box-claude/wrapper.log
 
 die() { echo "box-claude: $*" >&2; exit 1; }

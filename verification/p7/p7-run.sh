@@ -44,14 +44,14 @@ dcurl() { local u=$1; shift; docker exec "$W" curl -sS -m 60 -o /tmp/p7-body -w 
 gwlog() { docker logs --since "$1" "$2" 2>&1 | mask; }
 
 # --- 準備 ---
-st=$(docker exec "$W" curl -sS -m 5 http://identity:9201/status || true)
+st=$(docker exec "$W" curl -sS -m 5 http://identity-user:9201/status || true)
 if ! printf '%s' "$st" | grep -q '"status": "logged_in"'; then
   note "[準備] identity にログインする（alice、device flow）"
   docker exec box-p7-keycloak bash /opt/p7/init.sh >/dev/null 2>&1 || true
-  r=$(docker exec "$W" curl -sS -X POST http://identity:9201/login)
+  r=$(docker exec "$W" curl -sS -X POST http://identity-user:9201/login)
   python3 ../p4/keycloak/device-approve.py "$(printf '%s' "$r" | python3 -c 'import json,sys;print(json.load(sys.stdin)["verification_uri_complete"])')" alice alice-p4-pass >/dev/null; sleep 6
 fi
-note "[準備] identity: $(docker exec "$W" curl -sS -m 5 http://identity:9201/status | mask)"
+note "[準備] identity: $(docker exec "$W" curl -sS -m 5 http://identity-user:9201/status | mask)"
 note "[準備] 試料を $APP に作る"; reset_app
 note "[版] $(dev 'box --version; claude --version 2>/dev/null | tail -1' | paste -sd' ')"
 
@@ -89,7 +89,7 @@ note "[P7-3] 入口の認証（ide の Box の外から。ide の DNS は api.an
 MSG='{"model":"claude-haiku-5-5","max_tokens":16,"messages":[{"role":"user","content":"1+1=? 数字だけ"}]}'
 H=(-H 'content-type: application/json' -H 'anthropic-version: 2023-06-01')
 # トークンは ide の中だけで扱う（ホストのシェルに値を持ち込まない）
-docker exec "$W" bash -c 'rt=$(curl -fsS -X POST http://identity:9201/run-tokens) && python3 -c "
+docker exec "$W" bash -c 'rt=$(curl -fsS -X POST http://identity-user:9201/run-tokens) && python3 -c "
 import json,sys; d=json.loads(sys.argv[1]); open(\"/tmp/p7-llm\",\"w\").write(d[\"llm\"]); open(\"/tmp/p7-mcp\",\"w\").write(d[\"mcp\"])
 t=d[\"llm\"]; h,p,s=t.split(\".\"); open(\"/tmp/p7-tampered\",\"w\").write(h+\".\"+p+\".\"+(\"A\" if s[0]!=\"A\" else \"B\")+s[1:])" "$rt"'
 { echo "## llm-gateway（POST https://api.anthropic.com/v1/messages）"
